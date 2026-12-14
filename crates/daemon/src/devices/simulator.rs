@@ -113,6 +113,27 @@ const USAGE_DELETE: u32 = 0x2A;
 const KEYBOARD_PAGE: u32 = 0x07;
 const CONSUMER_PAGE: u32 = 0x0C;
 
+/// A boolean preference of a Simulator as its stored plist holds it, read from the
+/// host (`plutil`, a few ms) instead of through `simctl spawn defaults` (about 300 ms).
+/// `None` when the file or key is missing or unreadable, so the caller falls back to `defaults`.
+fn stored_preference(udid: &str, domain: &str, key: &str) -> Option<bool> {
+    let plist = std::path::PathBuf::from(std::env::var_os("HOME")?)
+        .join("Library/Developer/CoreSimulator/Devices")
+        .join(udid)
+        .join("data/Library/Preferences")
+        .join(format!("{domain}.plist"));
+    let output = Command::new("plutil")
+        .args(["-extract", key, "raw", "-o", "-"])
+        .arg(plist)
+        .output()
+        .ok()?;
+    match String::from_utf8_lossy(&output.stdout).trim() {
+        "true" if output.status.success() => Some(true),
+        "false" if output.status.success() => Some(false),
+        _ => None,
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -217,22 +238,26 @@ impl Driver for SimulatorDevices {
         let udid = target.id.clone();
         let skipped = std::env::var("MOBIPILOT_SIMULATOR_PREFS").is_ok_and(|value| value == "0");
         let checking = std::thread::spawn(move || {
-            super::simulator_settings::apply(skipped, |args| {
-                let output = Command::new("xcrun")
-                    .args(["simctl", "spawn", &udid, "defaults"])
-                    .args(args)
-                    .output()
-                    .map_err(|error| {
-                        DriverError::new("simulator_preferences", error.to_string())
-                    })?;
-                if !output.status.success() {
-                    return Err(DriverError::new(
-                        "simulator_preferences",
-                        String::from_utf8_lossy(&output.stderr).trim(),
-                    ));
-                }
-                Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-            })
+            super::simulator_settings::apply(
+                skipped,
+                |domain, key| stored_preference(&udid, domain, key),
+                |args| {
+                    let output = Command::new("xcrun")
+                        .args(["simctl", "spawn", &udid, "defaults"])
+                        .args(args)
+                        .output()
+                        .map_err(|error| {
+                            DriverError::new("simulator_preferences", error.to_string())
+                        })?;
+                    if !output.status.success() {
+                        return Err(DriverError::new(
+                            "simulator_preferences",
+                            String::from_utf8_lossy(&output.stderr).trim(),
+                        ));
+                    }
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                },
+            )
         });
         let verified = || {
             let preferences = checking.join().unwrap_or_else(|_| {
