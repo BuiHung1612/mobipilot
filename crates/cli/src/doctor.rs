@@ -397,14 +397,24 @@ fn skipped(names: &[&'static str], reason: &str) -> Vec<Check> {
         .collect()
 }
 
+/// `release X, ` when the daemon reports its release, so that a build version
+/// carrying only the crate's version is not read as the release.
+pub(crate) fn release_part(data: &Value) -> String {
+    match data["release"].as_str() {
+        Some(release) if !release.is_empty() => format!("release {release}, "),
+        _ => String::new(),
+    }
+}
+
 fn daemon_check(daemon: &Result<Value, String>) -> Check {
     match daemon {
         Ok(data) => check(
             "daemon",
             Status::Ok,
             format!(
-                "running, pid {}, version {}",
+                "running, pid {}, {}version {}",
                 data["pid"],
+                release_part(data),
                 data["version"].as_str().unwrap_or("unknown")
             ),
         ),

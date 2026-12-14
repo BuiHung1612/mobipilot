@@ -316,7 +316,7 @@ impl Endpoint {
     fn version(&self) -> Option<String> {
         std::fs::read_to_string(self.dir.join(VERSION_FILE))
             .ok()
-            .map(|version| version.trim().to_owned())
+            .map(|text| text.lines().next().unwrap_or("").trim().to_owned())
     }
 }
 

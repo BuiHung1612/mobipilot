@@ -66,6 +66,14 @@ fn a_daemon_of_another_version_is_replaced_by_the_next_command() {
         version.starts_with(&format!("{}+", env!("CARGO_PKG_VERSION"))),
         "{version}"
     );
+    let release = option_env!("MOBIPILOT_RELEASE")
+        .filter(|release| !release.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        version.lines().nth(1),
+        Some(format!("release {release}").as_str()),
+        "{version}"
+    );
 }
 
 #[test]

@@ -291,6 +291,7 @@ fn doctor(daemon: &Daemon) -> Outcome {
     );
     let mut data = Map::new();
     data.insert("pid".into(), std::process::id().into());
+    data.insert("release".into(), crate::paths::release().into());
     data.insert("version".into(), daemon.version.clone().into());
     data.insert("drivers".into(), registry.driver_names().into());
     // The drivers this daemon was built without, so that doctor says so
@@ -517,6 +518,7 @@ fn status(daemon: &Daemon) -> Outcome {
     let data = json!({
         "daemon": {
             "pid": std::process::id(),
+            "release": crate::paths::release(),
             "version": daemon.version,
             "socket": daemon.paths.socket().to_string_lossy(),
             "uptimeMs": daemon.started.elapsed().as_millis() as u64,

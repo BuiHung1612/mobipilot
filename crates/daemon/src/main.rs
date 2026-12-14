@@ -72,7 +72,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("mobipilot-daemon {}", daemon::paths::own_version());
+        println!(
+            "mobipilot-daemon {} ({})",
+            daemon::paths::release(),
+            daemon::paths::own_version()
+        );
         return ExitCode::SUCCESS;
     }
     let options = match daemon::Options::from_args(args) {

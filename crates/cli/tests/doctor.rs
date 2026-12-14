@@ -368,6 +368,28 @@ fn a_daemon_that_leaves_the_controller_unused_says_so() {
     assert_eq!(idle.check("emulator-control").0, Status::Warn);
 }
 
+/// The daemon's version carries the crate's version, which is not the release
+/// the binary was built for, so the check names the release beside it.
+#[test]
+fn the_daemon_check_names_the_release_beside_the_build_version() {
+    let mut host = Host::healthy();
+    if let Ok(data) = host.daemon.as_mut() {
+        data["release"] = json!("0.1.0-alpha.9");
+        data["version"] = json!("0.1.0-alpha.1+bd0e90.18f1063fbcd451a9");
+    }
+    let (status, message, _) = host.check("daemon");
+    assert_eq!(status, Status::Ok, "{message}");
+    assert!(
+        message.contains("release 0.1.0-alpha.9, version 0.1.0-alpha.1+bd0e90"),
+        "{message}"
+    );
+    if let Ok(data) = host.daemon.as_mut() {
+        data["release"] = json!(null);
+    }
+    let (_, message, _) = host.check("daemon");
+    assert!(!message.contains("release"), "{message}");
+}
+
 #[test]
 fn no_running_emulator_skips_the_control_check() {
     let (status, message, _) = Host::healthy().check("emulator-control");

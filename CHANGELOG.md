@@ -1,8 +1,10 @@
 # Changelog
 
-The changes to mobile-agent, newest first, by release and, within a release, by OpenSpec change: each change's proposal, design, spec deltas and task records are in `openspec/changes/`, and once it is done in `openspec/changes/archive/`, under a directory dated by its archive. Versions are numbered by Semantic Versioning, and a version's section is the notes of its release on GitHub, which `.github/workflows/release.yml` publishes; the changes since the last release are under Unreleased. The crates are on crates.io from `0.1.0-alpha.1`, published by hand after that release, from a later commit, with the packages' new names.
+The changes to mobipilot, newest first, by release and, within a release, by OpenSpec change: each change's proposal, design, spec deltas and task records are in `openspec/changes/`, and once it is done in `openspec/changes/archive/`, under a directory dated by its archive. Versions are numbered by Semantic Versioning, and a version's section is the notes of its release on GitHub, which `.github/workflows/release.yml` publishes; the changes since the last release are under Unreleased. The crates are on crates.io from `0.1.0-alpha.1`, published by hand after that release, from a later commit, with the packages' new names.
 
 ## Unreleased
+
+- **release in doctor and daemon.version**: the daemon's version is the crate's version plus the executable's size and modification time, so a daemon of the `0.1.0-alpha.9` release read as `0.1.0-alpha.1+bd0e90...`. `doctor` and `status` now print `release X, version Y`, the daemon's `status` and `doctor` data gain `release`, `daemon.version` gets a second line `release X` (the CLI and the daemon compare only its first line, so an old single-line file still works) and `mobipilot-daemon --version` prints `RELEASE (VERSION)`. The release is `MOBIPILOT_RELEASE` when the build names one, else the crate's version.
 
 ## 0.1.0-alpha.9 — 2026-12-14
 

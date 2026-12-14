@@ -863,8 +863,9 @@ fn status(data: &Value, out: &mut String) {
     };
     let _ = writeln!(
         out,
-        "daemon: running, pid {}, version {}, up {} s, {idle}{controller}",
+        "daemon: running, pid {}, {}version {}, up {} s, {idle}{controller}",
         daemon["pid"],
+        crate::doctor::release_part(daemon),
         str_of(daemon, "version"),
         daemon["uptimeMs"].as_u64().unwrap_or(0) / 1000,
     );
