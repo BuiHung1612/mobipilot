@@ -9,19 +9,22 @@ const SETTINGS: [(&str, &str, bool); 2] = [
 
 /// Reads each setting and writes the ones that differ, verified by a
 /// read-back. The settings are independent and each `defaults` call is a
-/// `simctl spawn`, about 300 ms, so they run side by side.
+/// `simctl spawn`, about 300 ms, and two of them in flight take about twice
+/// that, so a setting the Simulator's stored preferences already hold at the
+/// wanted value (`stored`, a host-side read) is accepted without any call.
 pub(super) fn apply(
     skipped: bool,
+    stored: impl Fn(&str, &str) -> Option<bool> + Sync,
     defaults: impl Fn(&[&str]) -> Result<String, DriverError> + Sync,
 ) -> Result<&'static str, DriverError> {
     if skipped {
         return Ok("skipped (MOBIPILOT_SIMULATOR_PREFS=0)");
     }
-    let defaults = &defaults;
+    let (stored, defaults) = (&stored, &defaults);
     std::thread::scope(|scope| {
         let each: Vec<_> = SETTINGS
             .iter()
-            .map(|&setting| scope.spawn(move || ensure(setting, defaults)))
+            .map(|&setting| scope.spawn(move || ensure(setting, stored, defaults)))
             .collect();
         for handle in each {
             handle.join().unwrap_or_else(|_| {
@@ -38,8 +41,12 @@ pub(super) fn apply(
 
 fn ensure(
     (domain, key, enabled): (&str, &str, bool),
+    stored: &impl Fn(&str, &str) -> Option<bool>,
     defaults: &impl Fn(&[&str]) -> Result<String, DriverError>,
 ) -> Result<(), DriverError> {
+    if stored(domain, key) == Some(enabled) {
+        return Ok(());
+    }
     let expected = if enabled { "1" } else { "0" };
     if defaults(&["read", domain, key])
         .ok()
@@ -90,8 +97,16 @@ mod tests {
                     .ok_or_else(|| DriverError::new("missing", "unset"))
             }
         };
-        assert!(apply(false, run).unwrap().starts_with("applied"));
-        assert!(apply(false, run).unwrap().starts_with("applied"));
+        assert!(
+            apply(false, |_, _| None, run)
+                .unwrap()
+                .starts_with("applied")
+        );
+        assert!(
+            apply(false, |_, _| None, run)
+                .unwrap()
+                .starts_with("applied")
+        );
         assert_eq!(*writes.lock().unwrap(), 2);
         let stored = stored.into_inner().unwrap();
         assert_eq!(
@@ -106,7 +121,7 @@ mod tests {
             "0"
         );
         assert!(
-            apply(true, |_| panic!("skip must not call defaults"))
+            apply(true, |_, _| None, |_| panic!("skip must not call defaults"))
                 .unwrap()
                 .starts_with("skipped")
         );
@@ -115,12 +130,39 @@ mod tests {
     #[test]
     fn a_failed_write_or_readback_is_not_reported_as_applied() {
         assert!(
-            apply(false, |_| Err(DriverError::new(
-                "failed",
-                "defaults failed"
-            )))
+            apply(
+                false,
+                |_, _| None,
+                |_| Err(DriverError::new("failed", "defaults failed"))
+            )
             .is_err()
         );
-        assert!(apply(false, |_| Ok("0".into())).is_err());
+        assert!(apply(false, |_, _| None, |_| Ok("0".into())).is_err());
+    }
+
+    #[test]
+    fn stored_preferences_at_the_wanted_values_need_no_simulator_call() {
+        let wanted = |_: &str, key: &str| Some(key == "ReduceMotionEnabled");
+        let report = apply(false, wanted, |_| panic!("no simctl spawn expected")).unwrap();
+        assert!(report.starts_with("applied"));
+    }
+
+    #[test]
+    fn a_stored_value_that_differs_still_goes_through_defaults() {
+        let calls = Mutex::new(0);
+        let stale = |_: &str, _: &str| Some(false);
+        let run = |args: &[&str]| {
+            *calls.lock().unwrap() += 1;
+            // Reads answer the wanted value after the write: Reduce Motion 1, AutoFill 0.
+            Ok(if args[2] == "ReduceMotionEnabled" {
+                "1"
+            } else {
+                "0"
+            }
+            .to_owned())
+        };
+        apply(false, stale, run).unwrap();
+        // Reduce Motion: stored false != true, so read (matches) = 1 call; AutoFill: stored matches.
+        assert_eq!(*calls.lock().unwrap(), 1);
     }
 }

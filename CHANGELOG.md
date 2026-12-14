@@ -4,6 +4,8 @@ The changes to mobile-agent, newest first, by release and, within a release, by 
 
 ## Unreleased
 
+- **simulator preferences**: the attach reads the two Simulator preferences from the device's stored plists on the host (`plutil`) and calls `simctl spawn defaults` only for a setting that is not already at the wanted value, so a cold attach no longer pays about 650 ms for two serialized `simctl spawn` reads (Simulator, iOS 26.5, 20 runs, p50: 1529 ms to 767 ms; upstream alpha.1 924 ms).
+
 ## 0.1.0-alpha.8 — 2026-12-11
 
 Logs, clipboard and location commands, a visual diff for screenshots, a device queue for parallel agents, and wireless adb pairing. Changes since alpha.7:
