@@ -4,6 +4,10 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 
 ## Unreleased
 
+## 0.1.0-alpha.10 — 2026-12-14
+
+The release label in `doctor`, `status` and `daemon.version`. Changes since alpha.9:
+
 - **release in doctor and daemon.version**: the daemon's version is the crate's version plus the executable's size and modification time, so a daemon of the `0.1.0-alpha.9` release read as `0.1.0-alpha.1+bd0e90...`. `doctor` and `status` now print `release X, version Y`, the daemon's `status` and `doctor` data gain `release`, `daemon.version` gets a second line `release X` (the CLI and the daemon compare only its first line, so an old single-line file still works) and `mobipilot-daemon --version` prints `RELEASE (VERSION)`. The release is `MOBIPILOT_RELEASE` when the build names one, else the crate's version.
 
 ## 0.1.0-alpha.9 — 2026-12-14
