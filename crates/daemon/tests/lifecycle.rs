@@ -20,7 +20,10 @@ fn the_daemon_writes_its_pid_and_version_files() {
         Some(daemon.pid().to_string().as_str())
     );
     assert_eq!(
-        daemon.file(VERSION).as_deref().map(str::trim),
+        daemon
+            .file(VERSION)
+            .as_deref()
+            .and_then(|text| text.lines().next()),
         Some(support::expected_version().as_str())
     );
     let status = daemon.request(json!({"action": "status"}));
@@ -57,8 +60,9 @@ fn a_daemon_of_another_version_is_shut_down_and_replaced() {
     assert_eq!(
         std::fs::read_to_string(dir.path().join(VERSION))
             .expect("a version file")
-            .trim(),
-        support::expected_version()
+            .lines()
+            .next(),
+        Some(support::expected_version().as_str())
     );
     assert_eq!(
         std::fs::read_to_string(dir.path().join(PID))
