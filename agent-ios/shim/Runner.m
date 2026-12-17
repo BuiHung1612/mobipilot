@@ -314,13 +314,24 @@ static NSDictionary<NSString *, id> *ma_attribute_numbers(void) {
   return numbers;
 }
 
+// The numbers, or nil when one is NaN or infinite: NSJSONSerialization throws
+// on those, which failed the whole snapshot of an app (Safari on an iPhone)
+// that has one such frame. A node without the number reads as without the
+// field (src/xctree.rs takes each as optional).
+static NSArray *ma_finite(NSArray<NSNumber *> *numbers) {
+  for (NSNumber *n in numbers) {
+    if (!isfinite(n.doubleValue)) return nil;
+  }
+  return numbers;
+}
+
 // A {X, Y} dictionary as [x, y], nil for the X a non-scrolling element has.
 static NSArray *ma_point(id value) {
   if (![value isKindOfClass:NSDictionary.class]) return nil;
   NSNumber *x = value[@"X"], *y = value[@"Y"];
   if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class]) return nil;
   if (x.longLongValue == INT_MAX) return nil;
-  return @[ x, y ];
+  return ma_finite(@[ x, y ]);
 }
 
 // A {X, Y, Width, Height} dictionary as [x, y, width, height].
@@ -332,7 +343,7 @@ static NSArray *ma_rect(id value) {
     if (![value[key] isKindOfClass:NSNumber.class]) return nil;
     [rect addObject:value[key]];
   }
-  return rect;
+  return ma_finite(rect);
 }
 
 // One node of the snapshot as src/xctree.rs reads it: {"t": elementType,
@@ -348,7 +359,8 @@ static NSDictionary *ma_node(id<XCUIElementSnapshot> snap, NSDictionary<NSString
     d[@"tr"] = @(((unsigned long long (*)(id, SEL))objc_msgSend)(snap, @selector(traits)));
   }
   CGRect f = snap.frame;
-  d[@"f"] = @[ @(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height) ];
+  NSArray *frame = ma_finite(@[ @(f.origin.x), @(f.origin.y), @(f.size.width), @(f.size.height) ]);
+  if (frame) d[@"f"] = frame;
   if (snap.identifier.length) d[@"i"] = snap.identifier;
   if (snap.label.length) d[@"l"] = snap.label;
   id v = snap.value;

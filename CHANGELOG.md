@@ -6,6 +6,7 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 
 Reliability and test-reporting additions; every one is a new flag, command or setting, and the defaults are unchanged except the claim timeout. Verified on the fake targets (the test suite) and the unit level; **not verified on a physical iPhone or an Android device** unless noted.
 
+- **iPhone snapshot of Safari (fix)**: the runner (0.3.1) leaves out a frame, scroll area or visible frame that holds NaN or infinity; one such frame in Safari made `NSJSONSerialization` throw and `snapshot` fail with "Invalid number value (NaN) in JSON write". Verified on an iPhone SE (2020): Safari's snapshot, click, swipe and home. The runner is Objective-C, so the fake targets cannot test it.
 - **type verifies by default (default change)**: `type` reads a readable field back and, when the first entry left it exactly as it was, enters the text once more (`retried: true` in the reply); a partly entered text is never typed again, the existing `text_mismatch` warning says so. `--no-verify` turns the retry off. Not verified on a physical device.
 - **fill --no-submit**: removes line breaks from the text so it cannot press the field's return key and submit the form, and warns how many it removed; without the flag a line break is typed as before.
 - **logs --since-last-action**: keeps the log lines since this session's last click, fill, type, press, swipe or scroll (host clock; exact on a Simulator and an emulator). `--app` already filtered by app.
