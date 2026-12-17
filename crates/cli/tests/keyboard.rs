@@ -35,7 +35,13 @@ fn keyboard_show_and_hide_are_idempotent_and_status_only_reads() {
     for platform in ["android", "ios"] {
         let env = TestEnv::start(platform);
         env.cli(&["open", APP]).ok();
-        let status = || env.cli(&["keyboard", "status"]).ok().stdout.trim().to_owned();
+        let status = || {
+            env.cli(&["keyboard", "status"])
+                .ok()
+                .stdout
+                .trim()
+                .to_owned()
+        };
         // Reading never changes it, however often.
         assert_eq!((status(), status()), ("hidden".into(), "hidden".into()));
         // Hiding a hidden keyboard succeeds and leaves it hidden.

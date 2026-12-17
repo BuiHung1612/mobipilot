@@ -314,7 +314,9 @@ Examples:
     Press(PressArgs),
 
     /// Inspect or dismiss the on-screen keyboard without submitting a form
-    #[command(after_help = "status only reads; hide and show are idempotent, each leaving the keyboard as asked whatever it was.\n\nExamples:\n  mobipilot keyboard status\n  mobipilot keyboard hide\n  mobipilot keyboard show @e2")]
+    #[command(
+        after_help = "status only reads; hide and show are idempotent, each leaving the keyboard as asked whatever it was.\n\nExamples:\n  mobipilot keyboard status\n  mobipilot keyboard hide\n  mobipilot keyboard show @e2"
+    )]
     Keyboard(KeyboardArgs),
     /// Click an explicitly named system-alert button; refuses when no system alert is present
     #[command(
@@ -380,6 +382,7 @@ Examples:
   mobipilot screenshot
   mobipilot screenshot login.jpg
   mobipilot screenshot --max-dimension 600 --quality 70
+  mobipilot click @e3 && mobipilot screenshot toast.jpg --burst 5 --interval 150
   mobipilot screenshot baseline.png
   mobipilot screenshot --diff baseline.png --ignore 0,0,402,54")]
     Screenshot(ScreenshotArgs),
@@ -899,6 +902,12 @@ pub struct ScreenshotArgs {
     /// Longest edge in pixels [default: 1000]
     #[arg(long, value_name = "PX")]
     pub max_dimension: Option<u32>,
+    /// Take N screenshots in a row (2 to 30), saved as NAME-1.jpg, NAME-2.jpg and so on, to catch a toast or a transition that is gone before a snapshot
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(2..=30), conflicts_with = "diff")]
+    pub burst: Option<u32>,
+    /// With --burst, the pause between two screenshots, in ms [default: 200]
+    #[arg(long, value_name = "MS", requires = "burst")]
+    pub interval: Option<u64>,
     /// Compare with this baseline image and fail when the screen differs
     #[arg(long, value_name = "FILE")]
     pub diff: Option<PathBuf>,

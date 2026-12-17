@@ -142,9 +142,15 @@ mod tests {
     #[test]
     fn drivers_come_from_the_file_and_the_project_overrides_the_user() {
         let user = Config::from_json(&json!({"drivers": "ios"}));
-        assert_eq!(user.clone().overlay(Config::default()).drivers.as_deref(), Some("ios"));
+        assert_eq!(
+            user.clone().overlay(Config::default()).drivers.as_deref(),
+            Some("ios")
+        );
         let project = Config::from_json(&json!({"drivers": "ios,simulator"}));
-        assert_eq!(user.overlay(project).drivers.as_deref(), Some("ios,simulator"));
+        assert_eq!(
+            user.overlay(project).drivers.as_deref(),
+            Some("ios,simulator")
+        );
     }
 
     #[test]

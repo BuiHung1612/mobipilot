@@ -267,6 +267,11 @@ pub fn default_session_at(device: Option<&str>, cwd: &Path) -> String {
 
 /// Runs one command against the daemon: its action and the reply.
 pub(crate) fn execute(command: &args::Command, settings: &Settings, cwd: &Path) -> (String, Reply) {
+    if let args::Command::Screenshot(shot) = command
+        && let Some(count) = shot.burst
+    {
+        return screenshot_burst(shot, count, settings, cwd);
+    }
     if let args::Command::Keyboard(args::KeyboardArgs {
         action: args::KeyboardAction::Show { target },
     }) = command
@@ -354,6 +359,62 @@ fn keyboard_show(target: &str, settings: &Settings, cwd: &Path) -> (String, Repl
         return (action, Reply::failed(failure));
     }
     (action, reply)
+}
+
+/// `screenshot --burst N`: N screenshots `--interval` ms apart, each its own
+/// request, so a toast shown for a second or two is on one of them. The
+/// answer is the first screenshot's data plus `burst`, every screenshot's
+/// data in order; it stops at the first failure.
+fn screenshot_burst(
+    shot: &args::ScreenshotArgs,
+    count: u32,
+    settings: &Settings,
+    cwd: &Path,
+) -> (String, Reply) {
+    let pause = std::time::Duration::from_millis(shot.interval.unwrap_or(200));
+    let mut taken: Vec<Value> = Vec::new();
+    for n in 1..=count {
+        let path = shot.path.as_ref().map(|path| {
+            let stem = path
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+            let name = match path.extension() {
+                Some(ext) => format!("{stem}-{n}.{}", ext.to_string_lossy()),
+                None => format!("{stem}-{n}"),
+            };
+            path.with_file_name(name)
+        });
+        let single = args::ScreenshotArgs {
+            path,
+            burst: None,
+            interval: None,
+            diff: None,
+            threshold: None,
+            ignore: Vec::new(),
+            quality: shot.quality,
+            max_dimension: shot.max_dimension,
+        };
+        let (action, reply) = execute(&args::Command::Screenshot(single), settings, cwd);
+        if !reply.success {
+            return (action, reply);
+        }
+        taken.push(reply.data);
+        if n < count {
+            std::thread::sleep(pause);
+        }
+    }
+    let mut data = taken.first().cloned().unwrap_or(Value::Null);
+    data["burst"] = Value::Array(taken);
+    (
+        "screenshot".into(),
+        Reply {
+            success: true,
+            data,
+            error: None,
+            code: None,
+            warning: None,
+        },
+    )
 }
 
 fn snapshot_retry(action: &str, mut call: impl FnMut() -> Reply) -> Reply {

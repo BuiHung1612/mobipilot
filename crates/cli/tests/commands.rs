@@ -1250,3 +1250,38 @@ fn cancel_ends_the_session_s_wait_that_another_shell_started() {
     );
     env.cli(&["cancel", "now"]).failed();
 }
+
+#[test]
+fn screenshot_burst_saves_numbered_files_and_reports_each() {
+    let env = TestEnv::start("android");
+    env.cli(&["open", APP]).ok();
+    let run = env
+        .cli(&[
+            "screenshot",
+            "toast.jpg",
+            "--burst",
+            "3",
+            "--interval",
+            "10",
+        ])
+        .ok();
+    for n in 1..=3 {
+        assert!(
+            run.stdout.contains(&format!("toast-{n}.jpg")),
+            "{}",
+            run.stdout
+        );
+        assert!(env.path().join(format!("toast-{n}.jpg")).exists());
+    }
+    let json = env
+        .cli(&["--json", "screenshot", "--burst", "2", "--interval", "0"])
+        .ok()
+        .json();
+    assert_eq!(
+        json["data"]["burst"].as_array().map(Vec::len),
+        Some(2),
+        "{json}"
+    );
+    let refused = env.cli(&["screenshot", "--burst", "1"]);
+    assert!(!refused.success());
+}

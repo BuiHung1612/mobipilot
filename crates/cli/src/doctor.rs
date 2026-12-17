@@ -1154,7 +1154,9 @@ impl Probe for System {
             .or_else(|| {
                 // The config's drivers stand in for an unset variable, as
                 // they do for a daemon this CLI starts.
-                (key == DRIVERS).then(|| self.endpoint.drivers.clone()).flatten()
+                (key == DRIVERS)
+                    .then(|| self.endpoint.drivers.clone())
+                    .flatten()
             })
     }
 

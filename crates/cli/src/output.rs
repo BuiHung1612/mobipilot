@@ -208,6 +208,13 @@ fn human_success(action: &str, data: &Value, out: &mut String) {
                 let _ = writeln!(out, "({resolved})");
             }
         }
+        "screenshot" if data["burst"].is_array() => {
+            let shots = data["burst"].as_array().map_or(&[][..], Vec::as_slice);
+            for shot in shots {
+                let _ = writeln!(out, "✓ Screenshot saved to {}", str_of(shot, "path"));
+            }
+            let _ = writeln!(out, "✓ {} screenshots in a burst", shots.len());
+        }
         "screenshot" => {
             let path = str_of(data, "path");
             match sizes(data) {
