@@ -294,7 +294,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "logs",
         action: "logs",
-        description: "The target's recent log lines, newest last (Android logcat; a Simulator's unified log since the target attached). Read it when an action changed nothing: `crashes: true` shows whether the app died. `app` limits it to an Android package or Simulator process, `grep` to lines containing a text, `lines` (default 100) caps the count.",
+        description: "The target's recent log lines, newest last (Android logcat; a Simulator's unified log since the target attached). Read it when an action changed nothing: `crashes: true` shows whether the app died. `app` limits it to an Android package or Simulator process, `grep` to lines containing a text, `lines` (default 100) caps the count, `sinceLastAction: true` keeps the lines logged since the session's last input.",
         effect: Effect::Reads,
         parameters: schema::<wire::Logs>,
         reply: Some(reply_schema::<wire::reply::Logs>),

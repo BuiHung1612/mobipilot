@@ -23,7 +23,7 @@ fn tools<'a>(
     }
 }
 
-pub(super) fn logs(target: &mut Attached, _call: &Call, args: &::wire::Logs) -> Outcome {
+pub(super) fn logs(target: &mut Attached, call: &Call, args: &::wire::Logs) -> Outcome {
     let lines = arg("lines", &args.lines)?.unwrap_or(DEFAULT_LINES);
     if lines == 0 {
         return Err(Failure::new(
@@ -31,7 +31,22 @@ pub(super) fn logs(target: &mut Attached, _call: &Call, args: &::wire::Logs) -> 
             "--lines must be at least 1",
         ));
     }
+    let since = if args.since_last_action {
+        let input = target.session(&call.session).input.ok_or_else(|| {
+            Failure::new(
+                code::INVALID_ARGUMENT,
+                "--since-last-action needs an action this session took on the target first (click, fill, type, press, swipe or scroll)",
+            )
+        })?;
+        // A second of slack for the action's own log lines.
+        Some(crate::driver::local_stamp(
+            input.wall - std::time::Duration::from_secs(1),
+        ))
+    } else {
+        None
+    };
     let query = LogQuery {
+        since,
         app: args.app.clone(),
         grep: args.grep.clone(),
         lines: usize::try_from(lines).unwrap_or(usize::MAX),

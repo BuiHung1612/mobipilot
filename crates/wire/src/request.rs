@@ -756,6 +756,16 @@ pub struct Logs {
     )]
     #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
     pub crashes: bool,
+    /// Only the lines logged since this session's last click, fill, type,
+    /// press, swipe or scroll, by the host's clock (a phone whose clock is
+    /// off shows the wrong window). Fails when the session has done none.
+    #[serde(
+        default,
+        deserialize_with = "param::flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
+    pub since_last_action: bool,
 }
 
 /// `clipboard`: reads the target's clipboard, or sets it to `text`.

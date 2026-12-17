@@ -166,7 +166,10 @@ fn noting_input(
         && went_in
     {
         let session = target.session(&call.session);
-        session.input = Some(LastInput { action, at });
+        let wall = std::time::SystemTime::now()
+            .checked_sub(Instant::now().saturating_duration_since(at))
+            .unwrap_or(std::time::SystemTime::now());
+        session.input = Some(LastInput { action, at, wall });
         if action != "click" {
             session.stuck = None;
         }

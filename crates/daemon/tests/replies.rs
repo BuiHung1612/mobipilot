@@ -65,6 +65,25 @@ fn logs_clipboard_and_location_on_a_fake_target_parse_into_their_reply_types() {
         ask(json!({"action": "logs", "lines": 0})),
         "invalid_argument"
     );
+    // since-last-action needs an action first; after one, the fake's old
+    // stamps fall before it.
+    failure!(
+        ask(json!({"action": "logs", "sinceLastAction": true})),
+        "invalid_argument"
+    );
+    success!(
+        ask(json!({"action": "click", "target": "#login-username"})),
+        reply::Click
+    );
+    let logs = success!(
+        ask(json!({"action": "logs", "sinceLastAction": true})),
+        reply::Logs
+    );
+    assert_eq!(
+        logs["data"]["lines"].as_array().map(Vec::len),
+        Some(0),
+        "{logs}"
+    );
     let set = success!(
         ask(json!({"action": "clipboard", "text": "code 123"})),
         reply::Clipboard

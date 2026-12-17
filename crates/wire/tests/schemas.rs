@@ -143,7 +143,7 @@ const REQUESTS: [Expected; 27] = [
     Expected {
         action: "logs",
         schema: of::<wire::Logs>,
-        parameters: &["app", "grep", "lines", "crashes"],
+        parameters: &["app", "grep", "lines", "crashes", "sinceLastAction"],
         required: &[],
     },
     Expected {

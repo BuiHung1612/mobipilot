@@ -409,13 +409,17 @@ Examples:
 Read this when an action seems to have done nothing: the app may have
 crashed. --crashes keeps to Android's crash buffer, or to the Simulator's
 error and fault lines. --app limits the lines to one Android package or
-Simulator process; --grep keeps lines containing a text. Newest lines
+Simulator process; --grep keeps lines containing a text;
+--since-last-action keeps the lines logged since this session's last click,
+fill, type, press, swipe or scroll (the host's clock stands for the
+target's, exact on a Simulator and an emulator). Newest lines
 last, 100 at most unless --lines says more. On a Simulator the lines are those since the target attached. A
 physical iPhone has no log reader here.
 
 Examples:
   mobipilot logs --crashes
-  mobipilot logs --app com.example.app --grep timeout --lines 50")]
+  mobipilot logs --app com.example.app --grep timeout --lines 50
+  mobipilot logs --since-last-action --app com.example.app")]
     Logs(LogsArgs),
 
     /// Read the target's clipboard, or set it to TEXT (iOS Simulator only)
@@ -928,6 +932,9 @@ pub struct LogsArgs {
     /// Only crashes
     #[arg(long)]
     pub crashes: bool,
+    /// Only lines logged since this session's last click, fill, type, press, swipe or scroll (by the host's clock)
+    #[arg(long)]
+    pub since_last_action: bool,
 }
 
 #[derive(Args, Debug)]

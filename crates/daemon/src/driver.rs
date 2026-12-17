@@ -241,6 +241,10 @@ pub struct LogQuery {
     /// At most this many lines, the newest.
     pub lines: usize,
     pub crashes: bool,
+    /// Keep only lines stamped at or after this local time, as
+    /// `YYYY-MM-DD HH:MM:SS.mmm` (see [`local_stamp`]); lines of both log
+    /// styles are compared, an unstamped one following the line above it.
+    pub since: Option<String>,
 }
 
 /// Log lines, oldest first.
@@ -253,13 +257,66 @@ pub struct LogLines {
     pub source: &'static str,
 }
 
+/// `time`'s local wall-clock time as `YYYY-MM-DD HH:MM:SS.mmm`.
+pub fn local_stamp(time: std::time::SystemTime) -> String {
+    let since_epoch = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let seconds = since_epoch.as_secs() as libc::time_t;
+    // SAFETY: localtime_r writes only into the zeroed struct it is given.
+    let local = unsafe {
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&seconds, &mut local);
+        local
+    };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}",
+        local.tm_year + 1900,
+        local.tm_mon + 1,
+        local.tm_mday,
+        local.tm_hour,
+        local.tm_min,
+        local.tm_sec,
+        since_epoch.subsec_millis()
+    )
+}
+
+/// Whether `line`, stamped as logcat (`MM-DD HH:MM:SS.mmm`) or the
+/// Simulator's compact log (`YYYY-MM-DD HH:MM:SS.mmm`) does, is at or after
+/// `since`, a [`local_stamp`]; `None` when it carries no stamp.
+fn stamped_since(line: &str, since: &str) -> Option<bool> {
+    let shape = |s: &str, pattern: &str| {
+        s.len() >= pattern.len()
+            && s.bytes()
+                .zip(pattern.bytes())
+                .all(|(c, p)| if p == b'9' { c.is_ascii_digit() } else { c == p })
+    };
+    if shape(line, "9999-99-99 99:99:99.999") {
+        Some(line[..23] >= *since)
+    } else if shape(line, "99-99 99:99:99.999") {
+        Some(line[..18] >= since[5..])
+    } else {
+        None
+    }
+}
+
 impl LogQuery {
     /// Applies `grep` and the line limit to `raw`, a driver's lines.
     pub fn finish(&self, raw: impl IntoIterator<Item = String>, source: &'static str) -> LogLines {
         let needle = self.grep.as_ref().map(|text| text.to_lowercase());
+        let mut kept = true;
         let mut lines: Vec<String> = raw
             .into_iter()
             .filter(|line| !line.trim().is_empty())
+            .filter(|line| match &self.since {
+                Some(since) => {
+                    if let Some(late) = stamped_since(line, since) {
+                        kept = late;
+                    }
+                    kept
+                }
+                None => true,
+            })
             .filter(|line| {
                 needle
                     .as_ref()
@@ -630,6 +687,46 @@ pub fn device_drivers(drivers: Option<&str>, fake: bool) -> Result<Vec<&'static 
         }
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod log_since_tests {
+    use super::*;
+
+    #[test]
+    fn lines_before_the_stamp_go_and_unstamped_lines_follow_the_line_above() {
+        let query = LogQuery {
+            lines: 10,
+            since: Some("2026-12-17 10:00:05.000".into()),
+            ..LogQuery::default()
+        };
+        let logcat = query.finish(
+            [
+                "12-17 10:00:04.999 1 1 I A: old".to_owned(),
+                "  continued old".to_owned(),
+                "12-17 10:00:05.000 1 1 I A: new".to_owned(),
+                "  continued new".to_owned(),
+            ],
+            "logcat",
+        );
+        assert_eq!(logcat.lines.len(), 2, "{:?}", logcat.lines);
+        assert!(logcat.lines[0].contains("new"));
+        let sim = query.finish(
+            [
+                "2026-12-17 10:00:04.100+0700 x old".to_owned(),
+                "2026-12-17 10:00:06.100+0700 x new".to_owned(),
+            ],
+            "simulator",
+        );
+        assert_eq!(sim.lines, ["2026-12-17 10:00:06.100+0700 x new"]);
+    }
+
+    #[test]
+    fn a_local_stamp_has_the_log_shape() {
+        let stamp = local_stamp(std::time::SystemTime::now());
+        assert_eq!(stamp.len(), 23, "{stamp}");
+        assert_eq!(stamped_since(&stamp, "2000-01-01 00:00:00.000"), Some(true));
+    }
 }
 
 #[cfg(test)]

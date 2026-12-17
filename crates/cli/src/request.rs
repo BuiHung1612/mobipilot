@@ -280,6 +280,7 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
             grep: logs.grep.clone(),
             lines: logs.lines.into(),
             crashes: logs.crashes,
+            since_last_action: logs.since_last_action,
         }),
         Command::Clipboard(clipboard) => wire::Command::Clipboard(wire::Clipboard {
             text: clipboard.text.clone(),

@@ -190,6 +190,8 @@ pub(crate) struct SessionOnTarget {
 pub(crate) struct LastInput {
     pub action: &'static str,
     pub at: Instant,
+    /// The same moment on the wall clock, for the log lines it brought.
+    pub wall: std::time::SystemTime,
 }
 
 /// An attached target, as commands see it.
