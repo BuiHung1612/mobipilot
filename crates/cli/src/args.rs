@@ -269,7 +269,8 @@ Examples:
   mobipilot click '#login-submit'
   mobipilot click 'text=Sign in'
   mobipilot click 204 120
-  mobipilot click @e7 --hold 800"
+  mobipilot click @e7 --hold 800
+  mobipilot click 'text=Terms' --scroll"
     )]
     Click(ClickArgs),
 
@@ -766,6 +767,9 @@ pub struct ClickArgs {
     /// Hold that long, in ms: a long press
     #[arg(long, value_name = "MS")]
     pub hold: Option<u64>,
+    /// When the element is out of view (element_offscreen), scroll it into view (down, else up) and tap again, once; the failure stays when that does not bring it in
+    #[arg(long, conflicts_with_all = ["points", "pixels"])]
+    pub scroll: bool,
     #[arg(long, value_name = "MS", help = SELECTOR_TIMEOUT)]
     pub timeout: Option<u64>,
     #[command(flatten)]

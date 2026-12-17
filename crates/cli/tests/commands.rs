@@ -1365,3 +1365,34 @@ fn report_records_steps_with_evidence_and_renders_markdown() {
         .success()
     );
 }
+
+/// A tap on a row the list has scrolled out of view fails with
+/// `element_offscreen`; `--scroll` brings it in and taps once more.
+#[test]
+fn click_scroll_brings_an_offscreen_row_into_view_and_taps_it() {
+    let env = TestEnv::start("android");
+    env.cli(&["open", APP]).ok();
+    env.cli(&["click", "#tab-list"]).ok();
+    env.cli(&["scroll", "down", "600", "--until", "#row-150"])
+        .ok();
+    let refused = env.cli(&["--json", "click", "#row-3"]);
+    let reply = refused.json();
+    assert_eq!(reply["code"], "element_offscreen", "{reply}");
+    let scrolled = env
+        .cli(&["--json", "click", "#row-3", "--scroll"])
+        .ok()
+        .json();
+    assert!(
+        scrolled["warning"]
+            .as_str()
+            .unwrap_or("")
+            .contains("click --scroll"),
+        "{scrolled}"
+    );
+    // The row opened its detail; a control in view is tapped at once, with no scroll.
+    let plain = env
+        .cli(&["--json", "click", "#detail-back", "--scroll"])
+        .ok()
+        .json();
+    assert!(plain["warning"].is_null(), "{plain}");
+}

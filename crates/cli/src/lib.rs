@@ -285,9 +285,16 @@ pub(crate) fn execute(command: &args::Command, settings: &Settings, cwd: &Path) 
         Err(failure) => return (String::new(), Reply::failed(failure)),
     };
     let action = request.command.action().to_owned();
-    let reply = snapshot_retry(&action, || {
+    let mut reply = snapshot_retry(&action, || {
         client::call(&settings.endpoint, &request::line(&request)).unwrap_or_else(Reply::failed)
     });
+    if let args::Command::Click(click) = command
+        && click.scroll
+        && reply.code.as_deref() == Some("element_offscreen")
+        && let [target] = click.target.as_slice()
+    {
+        reply = click_after_scrolling(target, settings, cwd, reply, &request);
+    }
     let strict = matches!(command, args::Command::Wait(wait) if wait.strict);
     let mut reply = if strict { strictly(reply) } else { reply };
     if let Some(path) = &settings.trace
@@ -337,6 +344,7 @@ fn keyboard_show(target: &str, settings: &Settings, cwd: &Path) -> (String, Repl
             points: None,
             pixels: None,
             hold: None,
+            scroll: false,
             timeout: None,
             after: args::After {
                 no_delta: true,
@@ -416,6 +424,62 @@ fn screenshot_burst(
             warning: None,
         },
     )
+}
+
+/// `click --scroll` after an `element_offscreen` failure: scrolls `target`
+/// into view, down and then up, and sends the same tap again once. When no
+/// scroll brings it in, or the second tap fails, the answer is the failure
+/// of that attempt with the first one's reason added, so what stopped the
+/// tap is never hidden.
+fn click_after_scrolling(
+    target: &str,
+    settings: &Settings,
+    cwd: &Path,
+    first: Reply,
+    request: &::wire::Request,
+) -> Reply {
+    let scroll = |direction: &str| {
+        execute(
+            &args::Command::Scroll(args::ScrollArgs {
+                direction: Some(direction.to_owned()),
+                amount: None,
+                selector: None,
+                until: Some(target.to_owned()),
+                timeout: None,
+                after: args::After {
+                    no_delta: true,
+                    ..args::After::default()
+                },
+            }),
+            settings,
+            cwd,
+        )
+        .1
+    };
+    let mut scrolled = scroll("down");
+    if !scrolled.success {
+        scrolled = scroll("up");
+    }
+    if !scrolled.success {
+        let mut failed = first;
+        let note = format!(
+            "--scroll could not bring {target} into view: {}",
+            scrolled.error.unwrap_or_default()
+        );
+        failed.error = Some(format!("{}; {note}", failed.error.unwrap_or_default()));
+        return failed;
+    }
+    let mut retried =
+        client::call(&settings.endpoint, &request::line(request)).unwrap_or_else(Reply::failed);
+    let note = "scrolled the element into view and tapped again (click --scroll)";
+    if retried.success {
+        retried.warning = Some(
+            retried
+                .warning
+                .map_or_else(|| note.to_owned(), |w| format!("{w}; {note}")),
+        );
+    }
+    retried
 }
 
 fn snapshot_retry(action: &str, mut call: impl FnMut() -> Reply) -> Reply {
