@@ -249,9 +249,7 @@ impl Driver for SimulatorDevices {
                     let output = output_within(command, spawn_timeout(), &udid).map_err(
                         |error| match error {
                             Spawn::Hung(error) => error,
-                            Spawn::Failed(text) => {
-                                DriverError::new("simulator_preferences", text)
-                            }
+                            Spawn::Failed(text) => DriverError::new("simulator_preferences", text),
                         },
                     )?;
                     if !output.status.success() {

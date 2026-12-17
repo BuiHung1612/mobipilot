@@ -287,9 +287,13 @@ pub fn local_stamp(time: std::time::SystemTime) -> String {
 fn stamped_since(line: &str, since: &str) -> Option<bool> {
     let shape = |s: &str, pattern: &str| {
         s.len() >= pattern.len()
-            && s.bytes()
-                .zip(pattern.bytes())
-                .all(|(c, p)| if p == b'9' { c.is_ascii_digit() } else { c == p })
+            && s.bytes().zip(pattern.bytes()).all(|(c, p)| {
+                if p == b'9' {
+                    c.is_ascii_digit()
+                } else {
+                    c == p
+                }
+            })
     };
     if shape(line, "9999-99-99 99:99:99.999") {
         Some(line[..23] >= *since)

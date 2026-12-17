@@ -358,7 +358,10 @@ impl Registry {
         session: &str,
         force: bool,
     ) -> Result<(), Failure> {
-        self.sessions.entry(session.to_owned()).or_default().last_used = Some(Instant::now());
+        self.sessions
+            .entry(session.to_owned())
+            .or_default()
+            .last_used = Some(Instant::now());
         self.expire_claims();
         if let Some(holder) = self.claims.get(&target.id)
             && holder != session
