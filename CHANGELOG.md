@@ -4,6 +4,12 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.1.0-alpha.10 — 2026-12-17
+
+Built locally with `scripts/release.sh` on a Mac, not by CI: **no build attestation**, and `ci.yml` had not finished on the commit (the runner was queued). The alpha.10 changes of 2026-12-14 were never released and are part of this release.
+
 Reliability and test-reporting additions; every one is a new flag, command or setting, and the defaults are unchanged except the claim timeout. Verified on the fake targets (the test suite) and the unit level; **not verified on a physical iPhone or an Android device** unless noted.
 
 - **iPhone snapshot of Safari (fix)**: the runner (0.3.1) leaves out a frame, scroll area or visible frame that holds NaN or infinity; one such frame in Safari made `NSJSONSerialization` throw and `snapshot` fail with "Invalid number value (NaN) in JSON write". Verified on an iPhone SE (2020): Safari's snapshot, click, swipe and home. The runner is Objective-C, so the fake targets cannot test it.
@@ -19,11 +25,6 @@ Reliability and test-reporting additions; every one is a new flag, command or se
 - **click --scroll**: after `element_offscreen`, scrolls the element into view (down, else up) and taps once more.
 - **screenshot of a secure window**: a uniformly black frame warns `secure_surface` and points to `snapshot -i`.
 - **link on a physical iPhone**: an http or https address with no app in front opens in Safari.
-
-## 0.1.0-alpha.10 — 2026-12-14
-
-The release label in `doctor`, `status` and `daemon.version`. Changes since alpha.9:
-
 - **release in doctor and daemon.version**: the daemon's version is the crate's version plus the executable's size and modification time, so a daemon of the `0.1.0-alpha.9` release read as `0.1.0-alpha.1+bd0e90...`. `doctor` and `status` now print `release X, version Y`, the daemon's `status` and `doctor` data gain `release`, `daemon.version` gets a second line `release X` (the CLI and the daemon compare only its first line, so an old single-line file still works) and `mobipilot-daemon --version` prints `RELEASE (VERSION)`. The release is `MOBIPILOT_RELEASE` when the build names one, else the crate's version.
 
 ## 0.1.0-alpha.9 — 2026-12-14
