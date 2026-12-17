@@ -109,6 +109,28 @@ fn fingerprint(exe: &Path) -> String {
     format!("{:x}.{:x}", meta.len(), mtime)
 }
 
+/// The release this build is of: `MOBIPILOT_RELEASE` when the release
+/// workflow names it, else the crate's version. It is what the CLI's
+/// `--version` prints as the release, shown beside the build version, which
+/// carries only the crate's version.
+pub fn release() -> &'static str {
+    match option_env!("MOBIPILOT_RELEASE") {
+        Some(release) if !release.is_empty() => release,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
+
+/// What the version file holds: the build version, which the CLI compares,
+/// then the release on a line of its own, for a person reading the file.
+pub fn version_file_text(version: &str) -> String {
+    format!("{version}\nrelease {}\n", release())
+}
+
+/// The build version a version file records: its first line.
+pub fn recorded_version(text: &str) -> &str {
+    text.lines().next().unwrap_or("").trim()
+}
+
 /// The version of the running executable.
 pub fn own_version() -> String {
     match std::env::current_exe() {
@@ -132,6 +154,18 @@ mod tests {
         let long = Paths::new(format!("/tmp/{}", "d".repeat(103 - 5 - SOCKET_FILE.len())));
         let error = long.check_socket_len().expect_err("104 bytes do not fit");
         assert!(error.contains("MOBIPILOT_SOCKET_DIR"), "{error}");
+    }
+
+    #[test]
+    fn the_version_file_names_the_release_after_the_build_version() {
+        let text = version_file_text("0.1.0-alpha.1+abc.def");
+        assert_eq!(
+            text,
+            format!("0.1.0-alpha.1+abc.def\nrelease {}\n", release())
+        );
+        assert_eq!(recorded_version(&text), "0.1.0-alpha.1+abc.def");
+        assert_eq!(recorded_version("0.1.0+old\n"), "0.1.0+old");
+        assert_eq!(recorded_version(""), "");
     }
 
     #[test]

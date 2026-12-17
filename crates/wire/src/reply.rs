@@ -50,8 +50,12 @@ pub struct Status {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Daemon {
     pub pid: u32,
-    /// The release and the executable's build, which the CLI compares with
-    /// the daemon it would start.
+    /// The release the daemon was built for, as `mobipilot --version` names
+    /// it; the crate's version when the build named none.
+    #[serde(default)]
+    pub release: String,
+    /// The crate's version and the executable's build, which the CLI
+    /// compares with the daemon it would start.
     pub version: String,
     pub socket: String,
     pub uptime_ms: u64,
@@ -208,6 +212,8 @@ pub struct SetTimeout {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Doctor {
     pub pid: u32,
+    #[serde(default)]
+    pub release: String,
     pub version: String,
     pub drivers: Vec<String>,
     pub emulator_controller: String,

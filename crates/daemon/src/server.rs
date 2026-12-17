@@ -403,16 +403,17 @@ pub fn run(options: Options) -> Result<Exit, String> {
     if let Ok(stream) = UnixStream::connect(paths.socket()) {
         let pid = read_pid(&paths);
         let recorded = fs::read_to_string(paths.version()).unwrap_or_default();
-        if recorded.trim() == version {
+        let recorded = paths::recorded_version(&recorded);
+        if recorded == version {
             return Ok(Exit::AlreadyRunning { pid });
         }
-        replace(&paths, stream, pid, recorded.trim());
+        replace(&paths, stream, pid, recorded);
     }
     for file in [paths.socket(), paths.pid(), paths.version()] {
         let _ = fs::remove_file(file);
     }
     write_file(&paths.pid(), &format!("{}\n", std::process::id()))?;
-    write_file(&paths.version(), &format!("{version}\n"))?;
+    write_file(&paths.version(), &paths::version_file_text(&version))?;
     let listener = UnixListener::bind(paths.socket())
         .map_err(|e| format!("cannot listen on {}: {e}", paths.socket().display()))?;
     let socket_id = file_id(&paths.socket());
@@ -440,9 +441,10 @@ pub fn run(options: Options) -> Result<Exit, String> {
         halt_changed: Condvar::new(),
     });
     eprintln!(
-        "mobipilot-daemon: serving {} (pid {}, version {version})",
+        "mobipilot-daemon: serving {} (pid {}, release {}, version {version})",
         paths.socket().display(),
-        std::process::id()
+        std::process::id(),
+        paths::release()
     );
     if let Some(idle) = daemon.idle {
         let watched = Arc::clone(&daemon);

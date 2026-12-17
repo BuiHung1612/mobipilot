@@ -164,7 +164,7 @@ the daemon with no features, each feature and each pair.
 |---|---|
 | `daemon.sock` | the Unix socket; its path must fit in 103 bytes |
 | `daemon.pid` | the serving daemon's pid |
-| `daemon.version` | the release, `+`, then the executable's size and modification time in nanoseconds, in hex: `0.1.0+47f518.18d90f0fdb09d75c` |
+| `daemon.version` | line 1: the crate's version, `+`, then the executable's size and modification time in nanoseconds, in hex: `0.1.0+47f518.18d90f0fdb09d75c` (the build identity the CLI compares); line 2: `release X`, the release the build was made for (`MOBIPILOT_RELEASE`, else the crate's version), for a person reading the file |
 | `daemon.lock` | serializes startups; removed on exit when no startup holds it |
 | `daemon.log` | stderr of daemons the CLI started, appended |
 | `android-agents/` | a record per serial of the Android agents this daemon started (socket, pid, token, versions, build), mode 0600, so the next daemon reuses an agent this one left running |

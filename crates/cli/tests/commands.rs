@@ -452,6 +452,13 @@ fn status_reports_the_daemon_and_its_targets() {
             .unwrap_or("")
             .starts_with(env!("CARGO_PKG_VERSION"))
     );
+    assert_eq!(
+        daemon["release"],
+        option_env!("MOBIPILOT_RELEASE")
+            .filter(|release| !release.is_empty())
+            .unwrap_or(env!("CARGO_PKG_VERSION")),
+        "{reply}"
+    );
     assert_eq!(daemon["idleTimeoutMs"], 60_000);
     let ids: Vec<&str> = reply["data"]["targets"]
         .as_array()
