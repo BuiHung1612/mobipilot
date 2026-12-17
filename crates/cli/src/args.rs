@@ -314,7 +314,7 @@ Examples:
     Press(PressArgs),
 
     /// Inspect or dismiss the on-screen keyboard without submitting a form
-    #[command(after_help = "Examples:\n  mobipilot keyboard status\n  mobipilot keyboard hide")]
+    #[command(after_help = "status only reads; hide and show are idempotent, each leaving the keyboard as asked whatever it was.\n\nExamples:\n  mobipilot keyboard status\n  mobipilot keyboard hide\n  mobipilot keyboard show @e2")]
     Keyboard(KeyboardArgs),
     /// Click an explicitly named system-alert button; refuses when no system alert is present
     #[command(
@@ -804,9 +804,16 @@ pub struct KeyboardArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum KeyboardAction {
+    /// Print visible or hidden; reads only, never changes the keyboard
     Status,
+    /// Close the keyboard if it is open, without Return; a no-op when it is closed
     #[command(alias = "dismiss")]
     Hide,
+    /// Open the keyboard by tapping a field; a no-op when it is already open
+    Show {
+        /// The field to tap: a ref or a selector
+        target: String,
+    },
 }
 
 #[derive(Args, Debug)]

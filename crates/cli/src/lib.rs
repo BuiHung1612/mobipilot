@@ -267,6 +267,12 @@ pub fn default_session_at(device: Option<&str>, cwd: &Path) -> String {
 
 /// Runs one command against the daemon: its action and the reply.
 pub(crate) fn execute(command: &args::Command, settings: &Settings, cwd: &Path) -> (String, Reply) {
+    if let args::Command::Keyboard(args::KeyboardArgs {
+        action: args::KeyboardAction::Show { target },
+    }) = command
+    {
+        return keyboard_show(target, settings, cwd);
+    }
     let started = std::time::Instant::now();
     let request = match request::request(command, settings, cwd, client::request_id()) {
         Ok(request) => request,
@@ -295,6 +301,57 @@ pub(crate) fn execute(command: &args::Command, settings: &Settings, cwd: &Path) 
                 .warning
                 .map_or_else(|| note.clone(), |w| format!("{w}; {note}")),
         );
+    }
+    (action, reply)
+}
+
+/// `keyboard show TARGET`: reads the keyboard and taps the field only when it
+/// is hidden, then reads it again, so it can be sent twice. Answers as
+/// `keyboard status` does; fails with `keyboard_not_shown` when the tap
+/// brought no keyboard.
+fn keyboard_show(target: &str, settings: &Settings, cwd: &Path) -> (String, Reply) {
+    let status = || {
+        execute(
+            &args::Command::Keyboard(args::KeyboardArgs {
+                action: args::KeyboardAction::Status,
+            }),
+            settings,
+            cwd,
+        )
+    };
+    let (action, reply) = status();
+    if !reply.success || reply.data["value"] == "visible" {
+        return (action, reply);
+    }
+    let (_, tapped) = execute(
+        &args::Command::Click(args::ClickArgs {
+            expect_transient: None,
+            wait_response: None,
+            target: vec![target.to_owned()],
+            points: None,
+            pixels: None,
+            hold: None,
+            timeout: None,
+            after: args::After {
+                no_delta: true,
+                ..args::After::default()
+            },
+        }),
+        settings,
+        cwd,
+    );
+    if !tapped.success {
+        return (action, tapped);
+    }
+    let (action, reply) = status();
+    if reply.success && reply.data["value"] != "visible" {
+        let failure = Failure::new(
+            "keyboard_not_shown",
+            format!(
+                "tapping {target} did not bring up the keyboard: it may not be a text field, or a hardware keyboard serves it; check with snapshot -i"
+            ),
+        );
+        return (action, Reply::failed(failure));
     }
     (action, reply)
 }

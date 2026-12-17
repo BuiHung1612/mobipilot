@@ -203,6 +203,10 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
             crate::args::KeyboardAction::Hide => wire::Command::Press(wire::Press {
                 key: "HideKeyboard".into(),
             }),
+            // keyboard_show runs it as a status read and a click.
+            crate::args::KeyboardAction::Show { .. } => {
+                return Err(invalid("keyboard show runs as status and click"));
+            }
         },
         Command::Swipe(swipe) => {
             let mut args = wire::Swipe::default();
