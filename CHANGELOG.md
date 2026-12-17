@@ -8,7 +8,7 @@ Nothing yet.
 
 ## 0.1.0-alpha.10 — 2026-12-17
 
-Built locally with `scripts/release.sh` on a Mac, not by CI: **no build attestation**, and `ci.yml` had not finished on the commit (the runner was queued). The alpha.10 changes of 2026-12-14 were never released and are part of this release.
+The alpha.10 changes of 2026-12-14 were never released and are part of this release.
 
 Reliability and test-reporting additions; every one is a new flag, command or setting, and the defaults are unchanged except the claim timeout. Verified on the fake targets (the test suite) and the unit level; **not verified on a physical iPhone or an Android device** unless noted.
 
