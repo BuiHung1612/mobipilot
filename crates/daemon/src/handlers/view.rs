@@ -993,7 +993,12 @@ pub(super) fn screenshot(target: &mut Attached, call: &Call, args: &::wire::Scre
         let compared = compare_with(&base, &shot, name, threshold, &ignore, &image, points)?;
         data["diff"] = compared;
     }
-    Ok(Success::new(data))
+    // A secure window (Android's FLAG_SECURE: login, payment) is captured as
+    // a black frame while the tree still answers.
+    let warning = target.mirror.frame_is_black().then(|| {
+        "secure_surface: the screenshot is uniformly black, as a secure window (FLAG_SECURE) draws; the image shows nothing of it, so read the screen with snapshot -i, which the tree still answers, or ask a human to take over this step if snapshot lists no controls".to_owned()
+    });
+    Ok(Success::new(data).warn(warning))
 }
 
 /// The share of changed pixels, in percent, that `screenshot --diff` passes
@@ -1339,6 +1344,36 @@ mod tests {
                 text.contains("secure_surface") && text.contains("needs_human"),
                 warned,
                 "black={black}: {text}"
+            );
+        }
+    }
+
+    /// A screenshot of a black frame says it may be a secure window and
+    /// points to snapshot; an ordinary frame carries no such warning.
+    #[test]
+    fn a_black_screenshot_points_to_snapshot() {
+        use crate::{
+            driver::{AttachOptions, Driver},
+            fake::FakeDriver,
+            worker::Attached,
+        };
+        use std::sync::{Arc, Mutex};
+        for (black, warned) in [(false, false), (true, true)] {
+            let driver = FakeDriver::parse("android")
+                .unwrap()
+                .with_black_frames(black)
+                .with_frame_delay(std::time::Duration::from_millis(1));
+            let info = driver.discover().unwrap().remove(0);
+            let attachment = driver.attach(&info, &AttachOptions::default()).unwrap();
+            let mut target = Attached::new(&info, attachment, &Arc::new(Mutex::default()));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let request = crate::wire::parse(r#"{"action": "screenshot"}"#).unwrap();
+            let shot = super::super::run_on(&mut target, "default", &request).unwrap();
+            let warning = shot.warning.unwrap_or_default();
+            assert_eq!(
+                warning.contains("secure_surface") && warning.contains("snapshot -i"),
+                warned,
+                "black={black}: {warning}"
             );
         }
     }
