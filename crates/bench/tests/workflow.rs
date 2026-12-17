@@ -542,10 +542,16 @@ fn a_change_to_documentation_alone_skips_the_heavy_ci_jobs_and_keeps_their_check
         let heavy = jobs.get(job);
         assert_eq!(heavy.get("needs").text(), "changes", "{job}");
         let platform = if job == "linux" { "linux" } else { "macos" };
+        // A pull request runs the macOS job only with the `macos` label.
+        let label = if job == "linux" {
+            ""
+        } else {
+            " && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos'))"
+        };
         assert_eq!(
             heavy.get("if").text(),
             format!(
-                "${{{{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.{platform} != 'false' }}}}"
+                "${{{{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.{platform} != 'false'{label} }}}}"
             ),
             "{job}"
         );
