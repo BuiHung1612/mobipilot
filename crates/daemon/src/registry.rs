@@ -306,14 +306,60 @@ impl Registry {
             .is_some_and(|worker| worker.status().attached)
     }
 
+    /// How long a session may sit idle before its claims lapse for whoever
+    /// asks next: `MOBIPILOT_CLAIM_TIMEOUT_MS`, else 10 minutes; 0 never
+    /// lets one lapse.
+    fn claim_timeout() -> Option<Duration> {
+        let ms = std::env::var("MOBIPILOT_CLAIM_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(600_000);
+        (ms > 0).then(|| Duration::from_millis(ms))
+    }
+
+    /// Drops the claims of sessions idle for the claim timeout, or with no
+    /// record at all, whose target is running no command: the lease of a
+    /// worker that finished or died without `close`, so the next session
+    /// need not pass `--force`. A leased Simulator nobody holds is deleted.
+    pub fn expire_claims(&mut self) -> Vec<String> {
+        let Some(timeout) = Self::claim_timeout() else {
+            return Vec::new();
+        };
+        let mut lapsed = Vec::new();
+        self.claims.retain(|target, holder| {
+            let idle = self
+                .sessions
+                .get(holder)
+                .and_then(|settings| settings.last_used)
+                .is_none_or(|at| at.elapsed() >= timeout);
+            let busy = self
+                .workers
+                .get(target)
+                .is_some_and(|worker| worker.in_flight().busy());
+            if idle && !busy {
+                lapsed.push(target.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if !lapsed.is_empty() {
+            self.dispose_unclaimed_leases();
+        }
+        lapsed
+    }
+
     /// Gives `target` to `session`, unless another session holds it and
-    /// `force` is unset.
+    /// `force` is unset. A claim whose holder idled past the claim timeout
+    /// has lapsed ([`Registry::expire_claims`]), so it does not count.
     pub fn claim(
         &mut self,
         target: &TargetInfo,
         session: &str,
         force: bool,
     ) -> Result<(), Failure> {
+        self.sessions.entry(session.to_owned()).or_default().last_used = Some(Instant::now());
+        self.expire_claims();
         if let Some(holder) = self.claims.get(&target.id)
             && holder != session
             && !force
@@ -422,6 +468,7 @@ impl Registry {
         ticket: u64,
         fresh: bool,
     ) -> Result<Option<TargetInfo>, Failure> {
+        self.expire_claims();
         let targets = self.targets(fresh);
         let fits = |sel: &Selection, t: &TargetInfo| {
             sel.admits(t) && !sel.named(&[t]).is_empty() && Self::usable(t)
@@ -748,6 +795,24 @@ mod tests {
         });
         assert!(gone, "the leased Simulator is deleted once released");
         assert!(registry.leases.is_empty());
+    }
+
+    #[test]
+    fn a_claim_lapses_when_its_holder_idles_past_the_claim_timeout_unless_busy() {
+        let mut registry = attached("android", Duration::ZERO);
+        let target = registry.targets(false).remove(0);
+        registry.claim(&target, "alice", false).unwrap();
+        // Fresh: bob is refused without --force.
+        let refused = registry.claim(&target, "bob", false).unwrap_err();
+        assert_eq!(refused.code, "target_claimed");
+        registry.sessions.get_mut("alice").unwrap().last_used =
+            Some(Instant::now() - Duration::from_secs(601));
+        let flight = registry.in_flight(&target.id).unwrap();
+        let busy = flight.begin_for_test();
+        assert!(registry.claim(&target, "bob", false).is_err());
+        drop(busy);
+        registry.claim(&target, "bob", false).unwrap();
+        assert_eq!(registry.holder(&target.id), Some("bob"));
     }
 
     #[test]
