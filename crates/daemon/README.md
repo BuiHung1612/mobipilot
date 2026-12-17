@@ -1548,6 +1548,8 @@ source and reports the agent's paths, as a real emulator does.
 | `screenshot_differs` | `screenshot --diff`: more pixels changed than the threshold allows, or the baseline is of another size |
 | `no_free_target` | `device acquire`: every target of the selection is held; `data.candidates` names the holders |
 | `lease_failed` | `device acquire --new-simulator`: no driver can create a target, or creating or booting it failed |
+| `simulator_limit` | `device acquire --new-simulator` with `MOBIPILOT_MAX_SIMULATORS` (default 3) Simulators already booted; the message names each with its holder and `xcrun simctl shutdown` for a free one |
+| `simulator_unresponsive` | a booted Simulator did not answer `simctl spawn` within `MOBIPILOT_SIMULATOR_SPAWN_TIMEOUT_MS` (default 20000) while attaching: it hangs; shut it down and boot it again |
 | `ocr_unavailable` | `ocr` on a daemon whose host is not a Mac (Apple's Vision framework is the only engine) |
 | `ocr_failed` | `ocr`: Vision refused the screenshot; the message says why |
 | `ambiguous_target` | several targets and no choice; `data.candidates` |

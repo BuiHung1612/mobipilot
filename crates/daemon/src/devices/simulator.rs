@@ -242,13 +242,18 @@ impl Driver for SimulatorDevices {
                 skipped,
                 |domain, key| stored_preference(&udid, domain, key),
                 |args| {
-                    let output = Command::new("xcrun")
+                    let mut command = Command::new("xcrun");
+                    command
                         .args(["simctl", "spawn", &udid, "defaults"])
-                        .args(args)
-                        .output()
-                        .map_err(|error| {
-                            DriverError::new("simulator_preferences", error.to_string())
-                        })?;
+                        .args(args);
+                    let output = output_within(command, spawn_timeout(), &udid).map_err(
+                        |error| match error {
+                            Spawn::Hung(error) => error,
+                            Spawn::Failed(text) => {
+                                DriverError::new("simulator_preferences", text)
+                            }
+                        },
+                    )?;
                     if !output.status.success() {
                         return Err(DriverError::new(
                             "simulator_preferences",
@@ -938,6 +943,80 @@ impl WebPages for Pages {
 }
 
 /// `xcrun simctl ARGS`: its stdout, or the failure with its stderr.
+/// Why a `simctl spawn` gave no output.
+enum Spawn {
+    /// It did not finish in time: the Simulator hangs.
+    Hung(DriverError),
+    Failed(String),
+}
+
+/// How long a `simctl spawn` on a booted Simulator may take before the
+/// Simulator counts as hung: `MOBIPILOT_SIMULATOR_SPAWN_TIMEOUT_MS`, else
+/// 20 s (a healthy one answers in about 300 ms, a loaded host in seconds).
+fn spawn_timeout() -> Duration {
+    let ms = std::env::var("MOBIPILOT_SIMULATOR_SPAWN_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .unwrap_or(20_000);
+    Duration::from_millis(ms)
+}
+
+/// Runs `command` to its output, killing it at `limit` and naming the
+/// Simulator `udid` as unresponsive, with the way to revive it.
+fn output_within(
+    mut command: Command,
+    limit: Duration,
+    udid: &str,
+) -> Result<std::process::Output, Spawn> {
+    use std::io::Read;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| Spawn::Failed(e.to_string()))?;
+    let mut pipes = (child.stdout.take(), child.stderr.take());
+    let out = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = pipes.0.as_mut() {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        let mut errors = Vec::new();
+        if let Some(pipe) = pipes.1.as_mut() {
+            let _ = pipe.read_to_end(&mut errors);
+        }
+        (bytes, errors)
+    });
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Spawn::Hung(DriverError::new(
+                    crate::wire::code::SIMULATOR_UNRESPONSIVE,
+                    format!(
+                        "Simulator {udid} did not answer a command within {} ms: it hangs. Restart it with `xcrun simctl shutdown {udid} && xcrun simctl boot {udid}` (only if no other agent uses it), or pick another with `mobipilot devices`",
+                        limit.as_millis()
+                    ),
+                )));
+            }
+            Err(e) => return Err(Spawn::Failed(e.to_string())),
+        }
+    };
+    let (stdout, stderr) = out.join().unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 fn simctl_text(args: &[&str]) -> Result<String, DriverError> {
     let out = Command::new("xcrun")
         .arg("simctl")
@@ -1556,6 +1635,26 @@ pub(crate) fn wire_method(method: TextMethod) -> WireMethod {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_command_that_outlasts_its_limit_is_killed_and_names_the_simulator() {
+        let mut slow = Command::new("sleep");
+        slow.arg("5");
+        let started = Instant::now();
+        let Err(Spawn::Hung(error)) = output_within(slow, Duration::from_millis(100), "UDID-1")
+        else {
+            panic!("the command should have hung");
+        };
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_eq!(error.code, "simulator_unresponsive");
+        assert!(error.message.contains("UDID-1") && error.message.contains("simctl shutdown"));
+        let mut quick = Command::new("echo");
+        quick.arg("hi");
+        let Ok(output) = output_within(quick, Duration::from_secs(5), "UDID-1") else {
+            panic!("echo should finish");
+        };
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hi");
+    }
+
     #[test]
     fn a_url_no_app_registered_fails_no_handler() {
         let refused = |domain: &str, code: i64| simulator::Error::Framework {

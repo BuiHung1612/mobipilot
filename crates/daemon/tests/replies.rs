@@ -549,3 +549,29 @@ fn get_page_is_refused_where_no_driver_reads_a_browser() {
         "no_handler"
     );
 }
+
+#[test]
+fn a_new_simulator_is_refused_at_the_limit_with_the_ways_to_free_one() {
+    let _dir = TempDir::new();
+    let daemon = Daemon::builder()
+        .fake("ios")
+        .env("MOBIPILOT_MAX_SIMULATORS", "2")
+        .start();
+    let ask = |request: Value| daemon.request(request);
+    // One Simulator is booted, so the first lease is the second, and the
+    // third is over the limit.
+    let made = success!(
+        ask(json!({"action": "device_acquire", "newSimulator": true, "session": "bob"})),
+        reply::DeviceAcquire
+    );
+    assert_eq!(made["data"]["created"], true, "{made}");
+    let refused = failure!(
+        ask(json!({"action": "device_acquire", "newSimulator": true, "session": "bob"})),
+        "simulator_limit"
+    );
+    let message = refused["error"].as_str().unwrap_or("");
+    assert!(
+        message.contains("limit is 2") && message.contains("held by bob"),
+        "{refused}"
+    );
+}

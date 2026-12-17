@@ -89,6 +89,10 @@ pub mod code {
     pub const NO_FREE_TARGET: &str = "no_free_target";
     /// `device acquire --new-simulator` on a host or selection no driver can create a target for, or when creating it failed.
     pub const LEASE_FAILED: &str = "lease_failed";
+    /// `device acquire --new-simulator` at the limit of booted Simulators (`MOBIPILOT_MAX_SIMULATORS`, 3 by default); the message names them and how to free one.
+    pub const SIMULATOR_LIMIT: &str = "simulator_limit";
+    /// A booted Simulator did not answer a `simctl spawn` in time: it hangs and needs a shutdown and boot.
+    pub const SIMULATOR_UNRESPONSIVE: &str = "simulator_unresponsive";
     /// The daemon failed unexpectedly.
     pub const INTERNAL: &str = "internal";
 }

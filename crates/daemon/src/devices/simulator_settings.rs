@@ -48,12 +48,13 @@ fn ensure(
         return Ok(());
     }
     let expected = if enabled { "1" } else { "0" };
-    if defaults(&["read", domain, key])
-        .ok()
-        .as_deref()
-        .map(str::trim)
-        == Some(expected)
+    let read = defaults(&["read", domain, key]);
+    if let Err(hung) = &read
+        && hung.code == crate::wire::code::SIMULATOR_UNRESPONSIVE
     {
+        return Err(hung.clone());
+    }
+    if read.ok().as_deref().map(str::trim) == Some(expected) {
         return Ok(());
     }
     defaults(&[
@@ -78,6 +79,22 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::sync::Mutex;
+
+    #[test]
+    fn a_hung_simulator_fails_at_once_with_its_own_code() {
+        let calls = Mutex::new(0);
+        let hung = |_: &[&str]| {
+            *calls.lock().unwrap() += 1;
+            Err(DriverError::new(
+                crate::wire::code::SIMULATOR_UNRESPONSIVE,
+                "hangs",
+            ))
+        };
+        let error = apply(false, |_, _| None, hung).unwrap_err();
+        assert_eq!(error.code, "simulator_unresponsive");
+        // One read per setting; no write follows a read that hung.
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
 
     #[test]
     fn fake_defaults_are_verified_idempotent_and_skippable() {

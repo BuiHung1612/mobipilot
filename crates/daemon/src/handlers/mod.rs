@@ -17,7 +17,7 @@ use protocol::snapshot::WindowType;
 use serde_json::{Map, Value, json};
 
 use crate::devices;
-use crate::driver::{AttachOptions, Launch, Platform, TargetInfo, TargetReport};
+use crate::driver::{AttachOptions, Launch, Platform, TargetClass, TargetInfo, TargetReport};
 use crate::registry::Selection;
 use crate::server::Daemon;
 use crate::wire::{Command, Failure, Param, Request, Success, arg, code, needed};
@@ -1060,6 +1060,49 @@ fn shows(snapshot: &Snapshot, app: &str) -> bool {
 /// How often a request queueing in `device acquire` looks again.
 const ACQUIRE_POLL: Duration = Duration::from_millis(300);
 
+/// How many booted Simulators `device acquire --new-simulator` allows:
+/// `MOBIPILOT_MAX_SIMULATORS`, else 3; 0 allows none, which refuses always.
+fn max_simulators() -> usize {
+    std::env::var("MOBIPILOT_MAX_SIMULATORS")
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(3)
+}
+
+/// Refuses to make another Simulator while `max_simulators` are booted,
+/// naming each with its holder and how to free one. Every booted Simulator
+/// counts, whoever booted it: they all load the host.
+fn refuse_past_simulator_limit(daemon: &Daemon) -> Result<(), Failure> {
+    let limit = max_simulators();
+    let mut registry = daemon.registry();
+    let booted: Vec<TargetInfo> = registry
+        .targets(true)
+        .into_iter()
+        .filter(|target| target.class == TargetClass::Simulator)
+        .collect();
+    if booted.len() < limit {
+        return Ok(());
+    }
+    let listing = booted
+        .iter()
+        .map(|target| match registry.holder(&target.id) {
+            Some(holder) => format!("{} ({}, held by {holder})", target.id, target.name),
+            None => format!(
+                "{} ({}, free: `xcrun simctl shutdown {}` frees it)",
+                target.id, target.name, target.id
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(Failure::new(
+        code::SIMULATOR_LIMIT,
+        format!(
+            "{} Simulators are booted, the limit is {limit} (MOBIPILOT_MAX_SIMULATORS on the daemon): {listing}. Reuse a free one with `device acquire`, or shut one down that no agent uses and ask again",
+            booted.len()
+        ),
+    ))
+}
+
 /// `device acquire`: claims a free target, queueing up to `wait`, or leases
 /// a Simulator of the session's own.
 fn device_acquire(daemon: &Daemon, request: &Request, args: &::wire::DeviceAcquire) -> Outcome {
@@ -1091,6 +1134,7 @@ fn device_acquire(daemon: &Daemon, request: &Request, args: &::wire::DeviceAcqui
             device_type: args.device_type.clone(),
             label,
         };
+        refuse_past_simulator_limit(daemon)?;
         // The registry's lock is not held while a Simulator is made.
         let drivers = daemon.registry().drivers();
         for driver in drivers {
