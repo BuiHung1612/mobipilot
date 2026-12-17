@@ -4,6 +4,19 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 
 ## Unreleased
 
+Reliability and test-reporting additions; every one is a new flag, command or setting, and the defaults are unchanged except the claim timeout. Verified on the fake targets (the test suite) and the unit level; **not verified on a physical iPhone or an Android device** unless noted.
+
+- **logs --since-last-action**: keeps the log lines since this session's last click, fill, type, press, swipe or scroll (host clock; exact on a Simulator and an emulator). `--app` already filtered by app.
+- **config `drivers`**: `~/.mobipilot/config.json` or `./mobipilot.json` may set `"drivers": "ios,simulator"`, which stands in for an unset `MOBIPILOT_DRIVERS` for a daemon the CLI starts, so the iPhone driver survives the daemon's idle exit.
+- **Simulator limit and hung Simulators**: `device acquire --new-simulator` fails with `simulator_limit` at `MOBIPILOT_MAX_SIMULATORS` (default 3) booted Simulators, naming each with its holder; the attach's `simctl spawn` calls fail with `simulator_unresponsive` after `MOBIPILOT_SIMULATOR_SPAWN_TIMEOUT_MS` (20 s) instead of hanging.
+- **claim timeout**: a claim whose session idled past `MOBIPILOT_CLAIM_TIMEOUT_MS` (default 10 minutes, 0 disables) lapses for whoever asks next, unless a command is running on the target, so `--force` is no longer needed after a worker finished or died.
+- **keyboard show TARGET**: opens the keyboard by tapping the field, a no-op when it is open; `hide` and `show` are idempotent and `status` only reads.
+- **screenshot --burst N --interval MS**: N numbered screenshots in a row, for a toast that is gone before a snapshot (`click --expect-transient` still observes text appearing).
+- **report add / show**: steps with expected, actual, PASS/FAIL/BLOCKED, and screenshot and log evidence under `./mobipilot-report/CASE/`, rendered as Markdown.
+- **click --scroll**: after `element_offscreen`, scrolls the element into view (down, else up) and taps once more.
+- **screenshot of a secure window**: a uniformly black frame warns `secure_surface` and points to `snapshot -i`.
+- **link on a physical iPhone**: an http or https address with no app in front opens in Safari.
+
 ## 0.1.0-alpha.10 — 2026-12-14
 
 The release label in `doctor`, `status` and `daemon.version`. Changes since alpha.9:

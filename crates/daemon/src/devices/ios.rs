@@ -669,7 +669,12 @@ impl AppControl for Apps {
         app: Option<&str>,
         deadline: Instant,
     ) -> Result<(), DriverError> {
-        let app = app.filter(|app| !app.is_empty()).ok_or_else(|| {
+        // A web address with no app named or in front goes to Safari, which
+        // is how `link https://...` reaches a page from the home screen.
+        let app = app
+            .filter(|app| !app.is_empty())
+            .or_else(|| web_url(url).then_some(SAFARI))
+            .ok_or_else(|| {
             DriverError::new(
                 INVALID_ARGUMENT,
                 "no app is in front to hand the URL to: name the app that handles it, link URL --app com.example.app",
@@ -707,6 +712,15 @@ impl AppControl for Apps {
 /// The arguments of `xcrun` that deliver `url` to `app` on the iPhone: each
 /// an argv item of its own, never through a shell, and no
 /// `--terminate-existing`, so a running app receives the URL.
+/// Safari's bundle id.
+const SAFARI: &str = "com.apple.mobilesafari";
+
+/// Whether `url` is an http or https address.
+fn web_url(url: &str) -> bool {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
 fn devicectl_args(udid: &str, url: &str, app: &str, seconds: u64) -> Vec<String> {
     [
         "devicectl",
@@ -1359,6 +1373,12 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--terminate-existing"));
         assert!(args.windows(2).any(|w| w == ["--device", PHONE]));
         assert!(args.windows(2).any(|w| w == ["--payload-url", url]));
+    }
+
+    #[test]
+    fn a_web_address_with_no_app_goes_to_safari_and_other_urls_do_not() {
+        assert!(web_url("https://example.com/a") && web_url("HTTP://example.com"));
+        assert!(!web_url("myapp://orders") && !web_url("httpx://a") && !web_url(""));
     }
 
     #[test]

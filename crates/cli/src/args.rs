@@ -202,7 +202,8 @@ app handles, or one that changes nothing, fails with no_handler, unless
 --expect-noop says no change is the expected result (then it succeeds with
 noop true, and a link that does change the screen fails with
 unexpected_change); a string that is no URL, with
-invalid_argument. The app in front becomes the session's app, as after open.
+invalid_argument. On a physical iPhone a URL goes to the app in front, or to
+--app, and an http or https address with neither goes to Safari. The app in front becomes the session's app, as after open.
 
 Examples:
   mobipilot link myapp://orders
