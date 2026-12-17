@@ -321,6 +321,9 @@ fn step_of(command: &Command, probe: Option<Probe>, reply: &Reply) -> Option<Ste
             step.var = a.record_as.clone();
             let sel = selector(&a.target, "fill", &mut step);
             step.argv.extend(["fill".into(), sel, a.text.clone()]);
+            if a.no_submit {
+                step.argv.push("--no-submit".into());
+            }
             step.text_at = Some(2);
             step.positional = vec![1, 2];
             unread(&mut step);
@@ -345,6 +348,9 @@ fn step_of(command: &Command, probe: Option<Probe>, reply: &Reply) -> Option<Ste
             }
             if a.verify_each {
                 step.argv.push("--verify-each".into());
+            }
+            if a.no_verify {
+                step.argv.push("--no-verify".into());
             }
             step.argv.push(a.args.last()?.clone());
             step.text_at = Some(step.argv.len() - 1);
@@ -621,6 +627,7 @@ mod tests {
     fn a_dash_text_replays_behind_a_double_dash() {
         let (fill, reply) = (
             Command::Fill(crate::args::FillArgs {
+                no_submit: false,
                 target: "#note".into(),
                 text: "-5 apples".into(),
                 record_as: None,
@@ -643,6 +650,7 @@ mod tests {
     #[test]
     fn a_field_that_did_not_show_the_text_is_not_recorded() {
         let fill = Command::Fill(crate::args::FillArgs {
+            no_submit: false,
             target: "#note".into(),
             text: "x".into(),
             record_as: None,

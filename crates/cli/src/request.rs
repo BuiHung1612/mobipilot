@@ -159,6 +159,7 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
         Command::Fill(fill) => wire::Command::Fill(wire::Fill {
             target: fill.target.clone(),
             text: Some(fill.text.clone()),
+            no_submit: fill.no_submit,
             timeout: fill.timeout.into(),
         }),
         Command::Type(typed) => {
@@ -174,6 +175,7 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
             };
             wire::Command::Type(wire::TypeText {
                 verify_each: typed.verify_each,
+                no_verify: typed.no_verify,
                 text: Some(text),
                 target,
                 delay: typed.delay.into(),

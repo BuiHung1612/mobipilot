@@ -172,3 +172,53 @@ fn a_usage_error_in_human_mode_goes_to_stderr() {
     assert_eq!(run.stdout, "");
     assert!(run.stderr.contains("Usage"), "{}", run.stderr);
 }
+
+/// `fill --no-submit` takes the line breaks out of the text, and says so;
+/// without it the text goes in as given.
+#[test]
+fn fill_no_submit_removes_line_breaks_and_warns() {
+    let env = TestEnv::start("android");
+    env.cli(&["open", APP]).ok();
+    let reply = env
+        .cli(&[
+            "--json",
+            "fill",
+            "#login-username",
+            "ab\ncd\r\n",
+            "--no-submit",
+        ])
+        .ok()
+        .json();
+    assert_eq!(reply["data"]["text"], "abcd", "{reply}");
+    assert!(
+        reply["warning"]
+            .as_str()
+            .unwrap_or("")
+            .contains("removed 3 line break"),
+        "{reply}"
+    );
+    let plain = env
+        .cli(&["--json", "fill", "#login-username", "efgh", "--no-submit"])
+        .ok()
+        .json();
+    assert!(plain["warning"].is_null(), "{plain}");
+}
+
+/// `type` enters a text again once when the first entry left a readable field
+/// as it was, and `--no-verify` leaves it to the warning alone.
+#[test]
+fn type_retries_an_entry_that_changed_nothing_unless_no_verify() {
+    let env = TestEnv::start_with("android", &[("MOBIPILOT_FAKE_TYPING", "max:0")]);
+    env.cli(&["open", APP]).ok();
+    let long = "abcd".to_owned();
+    let retried = env
+        .cli(&["--json", "type", "#login-username", &long])
+        .ok()
+        .json();
+    assert_eq!(retried["data"]["retried"], true, "{retried}");
+    let plain = env
+        .cli(&["--json", "type", "--no-verify", "#login-username", &long])
+        .ok()
+        .json();
+    assert!(plain["data"]["retried"].is_null(), "{plain}");
+}

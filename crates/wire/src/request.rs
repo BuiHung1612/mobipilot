@@ -881,6 +881,17 @@ pub struct Fill {
     )]
     #[cfg_attr(feature = "schema", schemars(!default, required))]
     pub text: Option<String>,
+    /// Take every line break out of the text before it goes in, so that it
+    /// cannot press the field's return key and submit the form; the reply
+    /// warns how many were removed. Without it a line break is typed.
+    #[serde(
+        rename = "noSubmit",
+        default,
+        deserialize_with = "param::flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
+    pub no_submit: bool,
     /// The longest wait for a selector's element, in milliseconds; the
     /// session's default without it, else 10000.
     #[serde(default, skip_serializing_if = "Param::is_none")]
@@ -902,6 +913,15 @@ pub struct TypeText {
     )]
     #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
     pub verify_each: bool,
+    /// Do not verify the typed text or retry an entry that left the field unchanged (type verifies a readable field by default).
+    #[serde(
+        rename = "noVerify",
+        default,
+        deserialize_with = "param::flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
+    pub no_verify: bool,
     /// Delay between characters in milliseconds; absent or zero sends one text event.
     #[serde(default, skip_serializing_if = "Param::is_none")]
     #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]

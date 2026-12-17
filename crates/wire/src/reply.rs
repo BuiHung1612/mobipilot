@@ -944,6 +944,10 @@ pub struct TypeText {
     /// `no_focused_field` when no field in the tree had the focus.
     pub reason: Option<String>,
     pub read_back_ms: Option<f64>,
+    /// True when the first entry left the field unchanged and the text was
+    /// entered once more; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retried: Option<bool>,
     /// The twin a stale ref the request named stood for; absent when the
     /// request named none.
     #[serde(default, skip_serializing_if = "Option::is_none")]

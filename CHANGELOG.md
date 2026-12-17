@@ -6,6 +6,8 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 
 Reliability and test-reporting additions; every one is a new flag, command or setting, and the defaults are unchanged except the claim timeout. Verified on the fake targets (the test suite) and the unit level; **not verified on a physical iPhone or an Android device** unless noted.
 
+- **type verifies by default (default change)**: `type` reads a readable field back and, when the first entry left it exactly as it was, enters the text once more (`retried: true` in the reply); a partly entered text is never typed again, the existing `text_mismatch` warning says so. `--no-verify` turns the retry off. Not verified on a physical device.
+- **fill --no-submit**: removes line breaks from the text so it cannot press the field's return key and submit the form, and warns how many it removed; without the flag a line break is typed as before.
 - **logs --since-last-action**: keeps the log lines since this session's last click, fill, type, press, swipe or scroll (host clock; exact on a Simulator and an emulator). `--app` already filtered by app.
 - **config `drivers`**: `~/.mobipilot/config.json` or `./mobipilot.json` may set `"drivers": "ios,simulator"`, which stands in for an unset `MOBIPILOT_DRIVERS` for a daemon the CLI starts, so the iPhone driver survives the daemon's idle exit.
 - **Simulator limit and hung Simulators**: `device acquire --new-simulator` fails with `simulator_limit` at `MOBIPILOT_MAX_SIMULATORS` (default 3) booted Simulators, naming each with its holder; the attach's `simctl spawn` calls fail with `simulator_unresponsive` after `MOBIPILOT_SIMULATOR_SPAWN_TIMEOUT_MS` (20 s) instead of hanging.

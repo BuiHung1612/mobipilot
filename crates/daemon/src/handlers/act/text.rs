@@ -1274,7 +1274,15 @@ pub(in crate::handlers) fn fill(
     args: &::wire::Fill,
 ) -> Outcome {
     let session = call.session.as_str();
-    let text = text_param("fill", args.text.as_deref())?;
+    let mut text = text_param("fill", args.text.as_deref())?;
+    // --no-submit: a line break typed as keys presses the field's return key.
+    let removed = if args.no_submit {
+        let before = text.chars().count();
+        text.retain(|c| c != '\n' && c != '\r');
+        before - text.chars().count()
+    } else {
+        0
+    };
     let given = needed("fill", "target", &args.target)?;
     let aim = Aim::parse(given)?;
     let (aimed, mut resolved) = aim::text_ref(
@@ -1293,7 +1301,20 @@ pub(in crate::handlers) fn fill(
         aimed,
         (named, &mut resolved),
     );
-    filled.map(|filled| aim::with_resolved(filled, resolved))
+    filled.map(|filled| {
+        let filled = aim::with_resolved(filled, resolved);
+        if removed == 0 {
+            return filled;
+        }
+        let note = format!(
+            "--no-submit removed {removed} line break(s) from the text, so the field's return key was not pressed"
+        );
+        let warning = Some(match filled.warning.clone() {
+            Some(other) => format!("{other}; {note}"),
+            None => note,
+        });
+        filled.warn(warning)
+    })
 }
 
 /// Fills the field `aimed` stands for, which `given` named, with `text`,
@@ -1928,13 +1949,43 @@ pub(in crate::handlers) fn type_text(
         return Ok(aim::with_resolved(success, resolved));
     };
     let before = (before.0.as_str(), before.1.as_deref());
-    let read = read_back(
+    let mut read = read_back(
         target,
         &field,
         &text,
         (entered, took, method, Placed::After),
         before,
     )?;
+    // Verified by default: an entry that left a readable, unmasked field
+    // exactly as it was put nothing in, so entering it once more cannot
+    // double the text. A partly entered text is never typed again.
+    let mut retried = false;
+    if !args.no_verify
+        && !args.verify_each
+        && delay.is_zero()
+        && let ReadBack::Other { held, .. } = &read
+        && before.1.unwrap_or_default() == held.as_deref().unwrap_or_default()
+        && !held
+            .as_deref()
+            .is_some_and(|h| !h.is_empty() && h.chars().all(|c| "•●*".contains(c)))
+    {
+        let again = Instant::now();
+        let outcome = target.mirror.act(&Action::Text {
+            text: text.clone(),
+            into,
+            method: TextMethod::KEYS,
+        })?;
+        if outcome.accepted {
+            retried = true;
+            read = read_back(
+                target,
+                &field,
+                &text,
+                (again, Instant::now() - again, outcome.method, Placed::After),
+                before,
+            )?;
+        }
+    }
     let warning = match &read {
         ReadBack::Shown { .. } => None,
         ReadBack::Other {
@@ -1956,6 +2007,10 @@ pub(in crate::handlers) fn type_text(
             "{given} left the screen after type typed the text, so it could not be read back"
         )),
     };
-    let success = typed(&text, named, method, Some(&read), None).warn(note(warning));
+    let mut success = typed(&text, named, method, Some(&read), None);
+    if retried {
+        success.data["retried"] = true.into();
+    }
+    let success = success.warn(note(warning));
     Ok(aim::with_resolved(success, resolved))
 }

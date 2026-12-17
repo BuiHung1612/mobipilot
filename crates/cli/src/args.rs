@@ -286,12 +286,15 @@ naming what it holds.
 Examples:
   mobipilot fill @e2 agent
   mobipilot fill '#login-password' hunter2
-  mobipilot fill @e2 ''")]
+  mobipilot fill @e2 ''
+  mobipilot fill @e2 $'line one\nline two' --no-submit")]
     Fill(FillArgs),
 
     /// Type text as key events into an element, or into the focused field
     #[command(after_help = "\
-Unlike fill, type keeps the field's text and adds to it.
+Unlike fill, type keeps the field's text and adds to it. It reads a readable
+field back, and enters the text once more when the first entry left the field
+unchanged; --no-verify turns that off.
 
 Examples:
   mobipilot type @e2 ' smith'
@@ -784,6 +787,9 @@ pub struct FillArgs {
     /// The text that replaces the field's content
     #[arg(allow_hyphen_values = true)]
     pub text: String,
+    /// Remove line breaks from the text so it cannot press the field's return key and submit the form (without it a line break is typed, as before)
+    #[arg(long)]
+    pub no_submit: bool,
     /// With --record, write ${VAR} instead of the text; replay reads VAR from the environment
     #[arg(long, value_name = "VAR", value_parser = placeholder)]
     pub record_as: Option<String>,
@@ -798,6 +804,9 @@ pub struct TypeArgs {
     /// Verify each character on an unmasked readable field; retry an unchanged prefix once
     #[arg(long)]
     pub verify_each: bool,
+    /// Do not verify the typed text or retry an entry that changed nothing; type reads a readable field back and retries once by default
+    #[arg(long)]
+    pub no_verify: bool,
     /// [TARGET] TEXT: the field as a ref or selector, then the text; without a field, the focused one
     #[arg(required = true, num_args = 1..=2, allow_hyphen_values = true, value_name = "ARGS")]
     pub args: Vec<String>,
