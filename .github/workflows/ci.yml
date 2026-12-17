@@ -25,6 +25,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `labeled` so that adding the `macos` label starts the macOS job.
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
 
 # No permission unless a job asks for one (Astral's practice; docs/research/open-sourcing.md).
@@ -245,8 +247,9 @@ jobs:
   macos-26:
     name: macOS (Xcode 26)
     needs: changes
-    # As the linux job's.
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' }}
+    # As the linux job's, and a pull request runs it only with the `macos` label (hosted macOS
+    # runners are scarce); a push to main and a dispatch always run it. Skipped reports as passed.
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.macos != 'false' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')) }}
     runs-on: macos-26
     timeout-minutes: 30
     permissions:
