@@ -1285,3 +1285,83 @@ fn screenshot_burst_saves_numbered_files_and_reports_each() {
     let refused = env.cli(&["screenshot", "--burst", "1"]);
     assert!(!refused.success());
 }
+
+#[test]
+fn report_records_steps_with_evidence_and_renders_markdown() {
+    let env = TestEnv::start("android");
+    env.cli(&["open", APP]).ok();
+    let add = |case: &str, result: &str, more: &[&str]| {
+        let mut argv = vec![
+            "report",
+            "add",
+            "--case",
+            case,
+            "--step",
+            "tap Sign in",
+            "--expected",
+            "home",
+            "--actual",
+            "home",
+            "--result",
+            result,
+        ];
+        argv.extend_from_slice(more);
+        env.cli(&argv).ok()
+    };
+    add("login", "PASS", &["--screenshot", "--logs"]);
+    add("login", "fail", &["--logs"]);
+    add("login", "BLOCKED", &[]);
+    let dir = env.path().join("mobipilot-report/login");
+    assert!(dir.join("step-1.jpg").exists() && dir.join("step-1.log").exists());
+    assert!(dir.join("step-2.log").exists() && !dir.join("step-2.jpg").exists());
+    let shown = env
+        .cli(&["report", "show", "--out", "report.md"])
+        .ok()
+        .stdout;
+    assert!(
+        shown.contains("3 steps: 1 PASS, 1 FAIL, 1 BLOCKED"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("step-1.jpg") && shown.contains("step-2.log"),
+        "{shown}"
+    );
+    assert!(
+        std::fs::read_to_string(env.path().join("report.md"))
+            .unwrap()
+            .contains("| 3 |")
+    );
+    // A case name cannot leave the directory; a bad verdict is a usage error.
+    env.cli(&[
+        "report",
+        "add",
+        "--case",
+        "../x",
+        "--step",
+        "s",
+        "--expected",
+        "e",
+        "--actual",
+        "a",
+        "--result",
+        "PASS",
+    ])
+    .failed();
+    assert!(
+        !env.cli(&[
+            "report",
+            "add",
+            "--case",
+            "c",
+            "--step",
+            "s",
+            "--expected",
+            "e",
+            "--actual",
+            "a",
+            "--result",
+            "MAYBE"
+        ])
+        .success()
+    );
+}

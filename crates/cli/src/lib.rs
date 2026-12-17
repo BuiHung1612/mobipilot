@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod output;
 mod privacy;
 mod record;
+mod report;
 pub mod request;
 mod setup;
 mod trace;
@@ -509,6 +510,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
         args::Command::Help(help) => return help_topic(&help.topic, settings.json),
         args::Command::Doctor => return doctor_command(&settings),
         args::Command::Setup(setup) => return setup::run(setup),
+        args::Command::Report(report) => {
+            let reply = report::run(report, &settings, &cwd);
+            return finish(settings.json, "report", &reply);
+        }
         args::Command::Permission(permission) => {
             return finish(
                 settings.json,

@@ -52,6 +52,7 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
         Command::Doctor => return Err(invalid("doctor runs its checks on this host")),
         Command::Permission(_) => return Err(invalid("permission runs simctl on this host")),
         Command::Setup(_) => return Err(invalid("setup registers the server on this host")),
+        Command::Report(_) => return Err(invalid("report keeps its files on this host")),
         Command::Set(set) => {
             let SetWhat::Timeout { ms } = &set.what;
             wire::Command::SetTimeout(wire::SetTimeout {

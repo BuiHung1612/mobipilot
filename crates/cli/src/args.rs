@@ -551,6 +551,23 @@ Examples:
   mobipilot --json doctor")]
     Doctor,
 
+    /// Record test steps with their verdict and evidence, and render them as Markdown
+    #[command(after_help = "\
+Each step of a case is a line of DIR/CASE/report.jsonl (DIR: --dir, else
+MOBIPILOT_REPORT_DIR, else ./mobipilot-report), with the step, what was
+expected, what happened and a result: PASS, FAIL or BLOCKED. --screenshot
+saves the screen to DIR/CASE/step-N.jpg and --logs the target's recent log
+lines to step-N.log, the lines since this session's last action when it took
+one. A target that cannot give the evidence leaves the step recorded with a
+warning. `report show` prints the Markdown of one case or every case, and
+--out writes it to a file.
+
+Examples:
+  mobipilot report add --case login --step 'tap Sign in' --expected 'home opens' --actual 'home opened' --result PASS --screenshot
+  mobipilot report add --case login --step 'wrong password' --expected 'error shown' --actual 'nothing' --result FAIL --screenshot --logs --app com.example.app
+  mobipilot report show --out report.md")]
+    Report(ReportArgs),
+
     /// Register mobipilot-mcp with your agent clients (Claude Code, Codex, Cursor, Claude Desktop)
     #[command(after_help = "\
 Asks which agents and which scope in a terminal; --agent and --scope answer
@@ -1112,4 +1129,62 @@ pub struct HelpArgs {
     /// agent for the guide, or a command such as snapshot or get text
     #[arg(value_name = "TOPIC")]
     pub topic: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ReportArgs {
+    #[command(subcommand)]
+    pub what: ReportWhat,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ReportWhat {
+    /// Record one step of a case
+    Add(ReportAdd),
+    /// Print the Markdown of one case or every case
+    Show(ReportShow),
+}
+
+#[derive(Args, Debug)]
+pub struct ReportAdd {
+    /// The case's name: letters, digits, `_`, `-` and `.`
+    #[arg(long)]
+    pub case: String,
+    /// What was done
+    #[arg(long)]
+    pub step: String,
+    /// What should happen
+    #[arg(long)]
+    pub expected: String,
+    /// What happened
+    #[arg(long)]
+    pub actual: String,
+    /// The verdict
+    #[arg(long, value_parser = ["PASS", "FAIL", "BLOCKED"], ignore_case = true)]
+    pub result: String,
+    /// Save a screenshot as evidence
+    #[arg(long)]
+    pub screenshot: bool,
+    /// Save the target's recent log lines as evidence
+    #[arg(long)]
+    pub logs: bool,
+    /// With --logs, only this Android package or Simulator process
+    #[arg(long, value_name = "APP", requires = "logs")]
+    pub app: Option<String>,
+    /// The report's directory [default: MOBIPILOT_REPORT_DIR, else ./mobipilot-report]
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct ReportShow {
+    /// One case [default: every case in the directory]
+    #[arg(long)]
+    pub case: Option<String>,
+    /// Also write the Markdown to this file
+    #[arg(long, value_name = "FILE")]
+    pub out: Option<PathBuf>,
+    /// The report's directory [default: MOBIPILOT_REPORT_DIR, else ./mobipilot-report]
+    #[arg(long, value_name = "DIR")]
+    pub dir: Option<PathBuf>,
 }

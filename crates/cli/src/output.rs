@@ -236,6 +236,13 @@ fn human_success(action: &str, data: &Value, out: &mut String) {
                 );
             }
         }
+        "report" => {
+            // `report show` prints the Markdown itself; `report add` says what it recorded.
+            let text = data["markdown"]
+                .as_str()
+                .map_or_else(|| format!("✓ {}\n", str_of(data, "message")), str::to_owned);
+            out.push_str(&text);
+        }
         "device_connect" | "device_pair" => {
             let _ = writeln!(out, "✓ {}", str_of(data, "message"));
         }
