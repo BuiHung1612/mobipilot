@@ -185,8 +185,11 @@ Boolean variables take `1`, `true`, `yes` or `on`. Settings files are read
 as agent-browser reads its own: `--config` or `MOBIPILOT_CONFIG` alone,
 else `~/.mobipilot/config.json` overlaid key by key by
 `./mobipilot.json`. Their keys are `json`, `session`, `platform`,
-`device`, `defaultTimeout`, `idleTimeout` and `emulatorController`; others
-are ignored.
+`device`, `defaultTimeout`, `idleTimeout`, `emulatorController` and
+`drivers`; others are ignored. `drivers` (for example `"ios,simulator"`)
+stands in for `MOBIPILOT_DRIVERS` when the variable is unset, for a daemon the
+command starts, so the physical iPhone driver survives the daemon's idle exit
+in a shell that does not export the variable; the variable wins when set.
 
 `--emulator-controller off` exists because Emulator 37.1.11 serves its
 token-protected controller even when started without `-grpc`; only

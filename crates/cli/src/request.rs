@@ -420,6 +420,7 @@ mod tests {
                 daemon: None,
                 idle_timeout: None,
                 emulator_controller: None,
+                drivers: None,
             },
         }
     }

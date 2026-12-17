@@ -1148,7 +1148,14 @@ impl Probe for System {
     }
 
     fn env(&self, key: &str) -> Option<String> {
-        std::env::var(key).ok().filter(|value| !value.is_empty())
+        std::env::var(key)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                // The config's drivers stand in for an unset variable, as
+                // they do for a daemon this CLI starts.
+                (key == DRIVERS).then(|| self.endpoint.drivers.clone()).flatten()
+            })
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Option<Output> {

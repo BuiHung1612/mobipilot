@@ -23,6 +23,10 @@ pub struct Config {
     /// The emulator controller setting of a daemon the CLI starts, `auto`
     /// or `off`, as `--emulator-controller` takes it.
     pub emulator_controller: Option<String>,
+    /// The device drivers of a daemon the CLI starts, as `MOBIPILOT_DRIVERS`
+    /// lists them (`ios,simulator`), so they survive the daemon's idle exit
+    /// in a shell that does not export the variable. The variable wins.
+    pub drivers: Option<String>,
 }
 
 impl Config {
@@ -51,6 +55,10 @@ impl Config {
                 .get("emulatorController")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            drivers: value
+                .get("drivers")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         }
     }
 
@@ -64,6 +72,7 @@ impl Config {
             default_timeout: top.default_timeout.or(self.default_timeout),
             idle_timeout: top.idle_timeout.or(self.idle_timeout),
             emulator_controller: top.emulator_controller.or(self.emulator_controller),
+            drivers: top.drivers.or(self.drivers),
         }
     }
 }
@@ -125,8 +134,17 @@ mod tests {
                 default_timeout: None,
                 idle_timeout: Some("5000".into()),
                 emulator_controller: Some("off".into()),
+                drivers: None,
             }
         );
+    }
+
+    #[test]
+    fn drivers_come_from_the_file_and_the_project_overrides_the_user() {
+        let user = Config::from_json(&json!({"drivers": "ios"}));
+        assert_eq!(user.clone().overlay(Config::default()).drivers.as_deref(), Some("ios"));
+        let project = Config::from_json(&json!({"drivers": "ios,simulator"}));
+        assert_eq!(user.overlay(project).drivers.as_deref(), Some("ios,simulator"));
     }
 
     #[test]

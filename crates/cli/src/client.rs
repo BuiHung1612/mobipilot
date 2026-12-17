@@ -306,6 +306,9 @@ pub struct Endpoint {
     pub idle_timeout: Option<String>,
     /// The emulator controller setting a daemon this CLI starts gets.
     pub emulator_controller: Option<String>,
+    /// The `MOBIPILOT_DRIVERS` list a daemon this CLI starts gets when the
+    /// environment names none.
+    pub drivers: Option<String>,
 }
 
 impl Endpoint {
@@ -418,6 +421,11 @@ fn start(endpoint: &Endpoint, exe: &Path, version: &str) -> Result<(), Failure> 
     }
     if let Some(controller) = &endpoint.emulator_controller {
         command.arg("--emulator-controller").arg(controller);
+    }
+    if let Some(drivers) = &endpoint.drivers
+        && std::env::var_os("MOBIPILOT_DRIVERS").is_none_or(|v| v.is_empty())
+    {
+        command.env("MOBIPILOT_DRIVERS", drivers);
     }
     let mut child = command
         .spawn()
@@ -843,6 +851,7 @@ mod tests {
             daemon: Some(exe.clone()),
             idle_timeout: None,
             emulator_controller: None,
+            drivers: None,
         };
         std::fs::write(scratch.0.join(VERSION_FILE), daemon_version(&exe)).expect("writable");
         let daemon = Standin::serve(&endpoint.socket());

@@ -81,6 +81,7 @@ fn endpoint() -> Endpoint {
         daemon: var("MOBIPILOT_DAEMON_BIN").map(PathBuf::from),
         idle_timeout: var("MOBIPILOT_IDLE_TIMEOUT_MS").or(config.idle_timeout),
         emulator_controller: var("MOBIPILOT_EMULATOR_CONTROLLER").or(config.emulator_controller),
+        drivers: config.drivers,
     }
 }
 

@@ -382,6 +382,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
                 .emulator_controller
                 .clone()
                 .or(config.emulator_controller),
+            drivers: config.drivers,
         },
     };
     let cwd = std::env::current_dir().unwrap_or_default();
