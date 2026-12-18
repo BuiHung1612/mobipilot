@@ -881,6 +881,15 @@ pub struct Fill {
     )]
     #[cfg_attr(feature = "schema", schemars(!default, required))]
     pub text: Option<String>,
+    /// The text is a secret: the reply, its warnings and the daemon's log
+    /// show `••••••` where it appears, and no read-back text is returned.
+    #[serde(
+        default,
+        deserialize_with = "param::flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
+    pub secret: bool,
     /// Take every line break out of the text before it goes in, so that it
     /// cannot press the field's return key and submit the form; the reply
     /// warns how many were removed. Without it a line break is typed.
@@ -904,6 +913,15 @@ pub struct Fill {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema), schemars(transform = crate::param::soft_wraps))]
 pub struct TypeText {
+    /// The text is a secret: the reply, its warnings and the daemon's log
+    /// show `••••••` where it appears, and no read-back text is returned.
+    #[serde(
+        default,
+        deserialize_with = "param::flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
+    pub secret: bool,
     /// Verify each character on a readable unmasked field and retry one unchanged prefix once.
     #[serde(
         rename = "verifyEach",

@@ -287,7 +287,16 @@ pub(crate) struct Daemon {
 struct Activity {
     last: Instant,
     in_flight: usize,
+    /// When each request in flight began, by the ticket `begin` gave it, so
+    /// that the watchdog can tell a request that never ends.
+    begun: std::collections::BTreeMap<u64, Instant>,
+    tickets: u64,
 }
+
+/// How long past the longest timeout a request may run before the watchdog
+/// takes the daemon down: a request that old holds a thread the daemon
+/// cannot get back, and the CLI starts a fresh daemon on its next command.
+const STUCK_GRACE: Duration = Duration::from_secs(120);
 
 /// The daemon's stop, as the `shutdown` requests waiting on it see it.
 #[derive(Default)]
@@ -308,15 +317,21 @@ impl Daemon {
         lock(&self.registry)
     }
 
-    fn begin(&self) {
+    fn begin(&self) -> u64 {
         let mut activity = lock(&self.activity);
+        let now = Instant::now();
         activity.in_flight += 1;
-        activity.last = Instant::now();
+        activity.last = now;
+        activity.tickets += 1;
+        let ticket = activity.tickets;
+        activity.begun.insert(ticket, now);
+        ticket
     }
 
-    fn end(&self) {
+    fn end(&self, ticket: u64) {
         let mut activity = lock(&self.activity);
         activity.in_flight -= 1;
+        activity.begun.remove(&ticket);
         activity.last = Instant::now();
         self.changed.notify_all();
     }
@@ -433,6 +448,8 @@ pub fn run(options: Options) -> Result<Exit, String> {
         activity: Mutex::new(Activity {
             last: Instant::now(),
             in_flight: 0,
+            begun: Default::default(),
+            tickets: 0,
         }),
         changed: Condvar::new(),
         stopping: AtomicBool::new(false),
@@ -450,6 +467,13 @@ pub fn run(options: Options) -> Result<Exit, String> {
         let watched = Arc::clone(&daemon);
         std::thread::spawn(move || watch_idle(&watched, idle));
     }
+    let watched = Arc::clone(&daemon);
+    // MOBIPILOT_WATCHDOG_MS replaces the limit, for a test of the watchdog.
+    let limit = std::env::var("MOBIPILOT_WATCHDOG_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(crate::handlers::MAX_TIMEOUT + STUCK_GRACE, Duration::from_millis);
+    std::thread::spawn(move || watch_stuck(&watched, limit));
     while !daemon.stopping() {
         match ready(&listener, &woken) {
             Ok(Ready::Woken) => break,
@@ -664,6 +688,46 @@ fn replace(paths: &Paths, mut stream: UnixStream, pid: Option<u32>, recorded: &s
     }
 }
 
+/// The age of the oldest request in flight, if any.
+fn oldest(daemon: &Daemon) -> Option<Duration> {
+    lock(&daemon.activity)
+        .begun
+        .values()
+        .min()
+        .map(Instant::elapsed)
+}
+
+/// Ends the process when a request has run longer than `limit`, the longest
+/// a request may take: the thread serving it is stuck beyond what a cancel
+/// reaches. It runs on a thread of its own and ends the process itself, not
+/// through the registry, whose lock the stuck request may hold. The socket
+/// and files are removed first, so the next command starts a fresh daemon;
+/// the targets' claims go with the process, and the apps keep running.
+fn watch_stuck(daemon: &Daemon, limit: Duration) {
+    loop {
+        std::thread::sleep(Duration::from_secs(10).min(limit / 2));
+        if daemon.stopping() {
+            return;
+        }
+        let Some(age) = oldest(daemon).filter(|age| *age > limit) else {
+            continue;
+        };
+        let _ = writeln!(
+            std::io::stderr(),
+            "mobipilot-daemon: a request has run for {} s, past the {} s limit; exiting so the next command starts a fresh daemon",
+            age.as_secs(),
+            limit.as_secs()
+        );
+        let paths = &daemon.paths;
+        if read_pid(paths) == Some(std::process::id()) {
+            for file in [paths.socket(), paths.pid(), paths.version()] {
+                let _ = fs::remove_file(file);
+            }
+        }
+        std::process::exit(1);
+    }
+}
+
 /// Exits the daemon once no request has run for `idle`.
 fn watch_idle(daemon: &Daemon, idle: Duration) {
     let mut activity = lock(&daemon.activity);
@@ -720,10 +784,10 @@ fn serve(daemon: &Daemon, stream: UnixStream) {
         if line.is_empty() {
             continue;
         }
-        daemon.begin();
+        let ticket = daemon.begin();
         let reply = respond(daemon, line);
         let written = writer.write_all(reply.line.as_bytes()).is_ok();
-        daemon.end();
+        daemon.end(ticket);
         if reply.shutdown {
             daemon.replied();
             return;

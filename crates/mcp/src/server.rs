@@ -74,6 +74,17 @@ pub struct Options {
     pub structured: bool,
 }
 
+/// The refusal of a call that names arguments its tool does not take.
+fn unknown_reply(tool: &str, unknown: &[String]) -> Reply {
+    Reply::failed(Failure::new(
+        cli::code::INVALID_ARGUMENT,
+        format!(
+            "{tool} takes no argument named {}; see its input schema in tools/list",
+            unknown.join(", ")
+        ),
+    ))
+}
+
 /// The server: the daemon's endpoint, its sessions and the tools'
 /// definitions, shared by every call.
 #[derive(Clone)]
@@ -164,7 +175,16 @@ impl Server {
         tool: &'static Tool,
         mut call: Call,
     ) -> Result<(CallToolResult, Value), ErrorData> {
+        let secret = (call.line.get("secret") == Some(&Value::Bool(true)))
+            .then(|| call.line.get("text").and_then(Value::as_str).map(str::to_owned))
+            .flatten();
         let mut reply = self.send(std::mem::take(&mut call.line)).await?;
+        if let Some(said) = results::delivery(tool.action, &reply) {
+            reply.warning = Some(match reply.warning.take() {
+                Some(warning) => format!("{warning}; {said}"),
+                None => said.to_owned(),
+            });
+        }
         if !call.capped.is_empty() {
             let capped = call.capped.join("; ");
             reply.warning = Some(match reply.warning.take() {
@@ -176,9 +196,19 @@ impl Server {
             self.0.sessions.record(session, tool.action, &reply);
         }
         if reply.success && !call.after.is_empty() {
+            // The screen that follows shows a field's value: a secret text
+            // is taken out of it.
             return match self.after(&call).await? {
-                Err(failed) => Ok((results::of(tool.action, &failed), failed.data)),
-                Ok(screen) => {
+                Err(mut failed) => {
+                    if let Some(secret) = &secret {
+                        cli::redact(&mut failed, secret);
+                    }
+                    Ok((results::of(tool.action, &failed), failed.data))
+                }
+                Ok(mut screen) => {
+                    if let (Some(screen), Some(secret)) = (&mut screen, &secret) {
+                        cli::redact(screen, secret);
+                    }
                     let result = results::of(tool.action, &reply);
                     let result = match &screen {
                         Some(screen) => results::then(result, screen),
@@ -308,6 +338,16 @@ impl Server {
                 failed = true;
                 break;
             };
+            let unknown = Tool::unknown_arguments(definition, &arguments);
+            if !unknown.is_empty() {
+                let reply = unknown_reply(&name, &unknown);
+                texts.push(format!(
+                    "✗ step {n} of {total}: {}",
+                    reply.error.as_deref().unwrap_or_default()
+                ));
+                failed = true;
+                break;
+            }
             for key in ["session", "device"] {
                 if let Some(value) = call.line.get(key)
                     && !arguments.contains_key(key)
@@ -448,6 +488,10 @@ impl ServerHandler for Server {
             return Err(ErrorData::invalid_params(message, None));
         };
         let arguments = request.arguments.unwrap_or_default();
+        let unknown = Tool::unknown_arguments(definition, &arguments);
+        if !unknown.is_empty() {
+            return Ok(results::of(tool.action, &unknown_reply(tool.name, &unknown)).into());
+        }
         let bound = self.0.options.bound;
         let call = tool.call(
             definition,

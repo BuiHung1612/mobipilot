@@ -26,6 +26,41 @@ pub fn of(action: &str, reply: &Reply) -> CallToolResult {
     }
 }
 
+/// The tools whose calls send input to the device.
+const INPUT: [&str; 8] = ["click", "fill", "type", "press", "swipe", "scroll", "open", "link"];
+
+/// What a call that may have reached the device says of it.
+const UNKNOWN_DELIVERY: &str =
+    "delivery unknown: the input may have reached the device; read the screen before repeating it";
+
+/// Whether a failed input call may have reached the device: its code says
+/// the call ran out of time, was cancelled or lost the connection after it
+/// went out, so repeating it could act twice.
+const UNCERTAIN: [&str; 7] = [
+    "deadline_exceeded",
+    "daemon_timeout",
+    "disconnected",
+    "cancelled",
+    "protocol_error",
+    "internal",
+    "window_changed",
+];
+
+/// What a failed call of `action` says about delivery, so that an agent
+/// knows repeating it could double-submit; none for a tool that sends no
+/// input, a success, or a failure that never went out, which a refusal
+/// such as `stale_ref` or `invalid_argument` already says.
+pub fn delivery(action: &str, reply: &Reply) -> Option<&'static str> {
+    if reply.success || !INPUT.contains(&action) {
+        return None;
+    }
+    reply
+        .code
+        .as_deref()
+        .filter(|code| UNCERTAIN.contains(code))
+        .map(|_| UNKNOWN_DELIVERY)
+}
+
 /// The text blocks of `result`, joined.
 pub fn text_of(result: &CallToolResult) -> String {
     result
@@ -117,8 +152,12 @@ pub fn structured(mut data: Value) -> Value {
 /// (design D7): an execution error with the CLI's code for a daemon that
 /// did not answer in time.
 pub fn bound(tool: &str, bound: Duration) -> CallToolResult {
+    let delivery = INPUT
+        .contains(&tool)
+        .then_some(format!("\n⚠ {UNKNOWN_DELIVERY}"))
+        .unwrap_or_default();
     CallToolResult::error(vec![ContentBlock::text(format!(
-        "✗ {}: {tool} reached the server's bound of {} s and was cancelled",
+        "✗ {}: {tool} reached the server's bound of {} s and was cancelled{delivery}",
         cli::code::DAEMON_TIMEOUT,
         bound.as_secs()
     ))])
@@ -244,5 +283,19 @@ mod tests {
             text(&of("click", &failed)),
             "✗ stale_ref: e2 is stale: the screen changed. Take a new snapshot\nNext: Take snapshot -i and use its current ref or a stable #id; do not reuse the old ref.\n⚠ a cancel ended the watch"
         );
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+    use cli::client::Failure;
+
+    #[test]
+    fn a_failed_input_says_whether_repeating_it_is_safe() {
+        let failed = |code: &str| Reply::failed(Failure::new(code, "x"));
+        assert!(delivery("click", &failed("deadline_exceeded")).unwrap().contains("unknown"));
+        assert_eq!(delivery("click", &failed("stale_ref")), None);
+        assert_eq!(delivery("snapshot", &failed("deadline_exceeded")), None);
     }
 }

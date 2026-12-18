@@ -74,8 +74,8 @@ pub(crate) fn handle(daemon: &Daemon, request: &Request) -> Outcome {
         Command::Clipboard(args) => run(daemon, request, args, tools::clipboard),
         Command::Location(args) => run(daemon, request, args, tools::location),
         Command::Click(args) => run(daemon, request, args, act::click),
-        Command::Fill(args) => run(daemon, request, args, act::fill),
-        Command::Type(args) => run(daemon, request, args, act::type_text),
+        Command::Fill(args) => run(daemon, request, args, fill),
+        Command::Type(args) => run(daemon, request, args, type_text),
         Command::Press(args) => run(daemon, request, args, act::press),
         Command::Swipe(args) => run(daemon, request, args, act::swipe),
         Command::Scroll(args) => run(daemon, request, args, act::scroll),
@@ -114,8 +114,8 @@ pub(crate) fn run_on(target: &mut Attached, session: &str, request: &Request) ->
             Command::Clipboard(args) => tools::clipboard(target, call, args),
             Command::Location(args) => tools::location(target, call, args),
             Command::Click(args) => act::click(target, call, args),
-            Command::Fill(args) => act::fill(target, call, args),
-            Command::Type(args) => act::type_text(target, call, args),
+            Command::Fill(args) => fill(target, call, args),
+            Command::Type(args) => type_text(target, call, args),
             Command::Press(args) => act::press(target, call, args),
             Command::Swipe(args) => act::swipe(target, call, args),
             Command::Scroll(args) => act::scroll(target, call, args),
@@ -215,6 +215,53 @@ fn with_dispatched(mut failure: Failure, went_in: bool) -> Failure {
         Some(_) => {}
     }
     failure
+}
+
+/// What a secret text shows as.
+const MASK: &str = "••••••";
+
+/// `outcome` with `secret` taken out of every string it holds, the data, the
+/// warning and a failure's message and details, so that a text the request
+/// named a secret reaches neither the reply nor a log of it.
+fn redacted(outcome: Outcome, secret: Option<&str>) -> Outcome {
+    let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
+        return outcome;
+    };
+    fn walk(value: &mut Value, secret: &str) {
+        match value {
+            Value::String(text) => *text = text.replace(secret, MASK),
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, secret)),
+            Value::Object(map) => map.values_mut().for_each(|item| walk(item, secret)),
+            _ => {}
+        }
+    }
+    match outcome {
+        Ok(mut success) => {
+            walk(&mut success.data, secret);
+            if let Some(written) = &mut success.written {
+                *written = written.replace(secret, MASK);
+            }
+            success.warning = success.warning.map(|text| text.replace(secret, MASK));
+            Ok(success)
+        }
+        Err(mut failure) => {
+            failure.message = failure.message.replace(secret, MASK);
+            if let Some(data) = &mut failure.data {
+                walk(data, secret);
+            }
+            Err(failure)
+        }
+    }
+}
+
+fn fill(target: &mut Attached, call: &Call, args: &wire::Fill) -> Outcome {
+    let outcome = act::fill(target, call, args);
+    redacted(outcome, args.secret.then_some(args.text.as_deref()).flatten())
+}
+
+fn type_text(target: &mut Attached, call: &Call, args: &wire::TypeText) -> Outcome {
+    let outcome = act::type_text(target, call, args);
+    redacted(outcome, args.secret.then_some(args.text.as_deref()).flatten())
 }
 
 /// Runs `command` with `args` on the request's target.
@@ -1329,5 +1376,25 @@ mod splash_tests {
         ];
         assert!(!splash_like(text_only.iter()));
         assert!(!splash_like([el(Role::Text, None, "Welcome")].iter()));
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_reaches_neither_the_data_nor_the_warning_nor_a_failure() {
+        let success = Success::new(json!({"typed": "hunter2", "text": "x hunter2", "n": 1}))
+            .warn(Some("field showed hunter2".into()));
+        let shown = redacted(Ok(success), Some("hunter2")).unwrap();
+        assert_eq!(shown.data, json!({"typed": MASK, "text": format!("x {MASK}"), "n": 1}));
+        assert_eq!(shown.warning.as_deref(), Some(format!("field showed {MASK}").as_str()));
+        let failure = Failure::new(code::INTERNAL, "hunter2 failed").with_data(json!({"a": ["hunter2"]}));
+        let shown = redacted(Err(failure), Some("hunter2")).unwrap_err();
+        assert_eq!(shown.message, format!("{MASK} failed"));
+        assert_eq!(shown.data, Some(json!({"a": [MASK]})));
+        let plain = redacted(Ok(Success::new(json!({"typed": "hunter2"}))), None).unwrap();
+        assert_eq!(plain.data["typed"], "hunter2");
     }
 }

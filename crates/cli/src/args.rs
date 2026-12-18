@@ -790,6 +790,9 @@ pub struct FillArgs {
     /// Remove line breaks from the text so it cannot press the field's return key and submit the form (without it a line break is typed, as before)
     #[arg(long)]
     pub no_submit: bool,
+    /// The text is a secret: the reply and warnings show •••••• in its place
+    #[arg(long)]
+    pub secret: bool,
     /// With --record, write ${VAR} instead of the text; replay reads VAR from the environment
     #[arg(long, value_name = "VAR", value_parser = placeholder)]
     pub record_as: Option<String>,
@@ -813,6 +816,9 @@ pub struct TypeArgs {
     /// Delay between characters, in milliseconds, for inputs that drop rapid keys
     #[arg(long, value_name = "MS")]
     pub delay: Option<u64>,
+    /// The text is a secret: the reply and warnings show •••••• in its place
+    #[arg(long)]
+    pub secret: bool,
     /// With --record, write ${VAR} instead of the text; replay reads VAR from the environment
     #[arg(long, value_name = "VAR", value_parser = placeholder)]
     pub record_as: Option<String>,

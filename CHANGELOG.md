@@ -4,7 +4,14 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 
 ## Unreleased
 
-Nothing yet.
+Ideas taken from a read of `Derrors/iphone-control`; verified on the fake targets and unit tests only, **not on a physical iPhone or Android device**.
+
+- **MCP refuses an argument a tool does not take**: `{"selecter": "@e3"}` is an `invalid_argument` naming the argument, in a call and in a `batch` step, instead of being dropped with its default used. (A key the CLI/daemon line does not take is still ignored there.)
+- **Delivery on a failed input**: a failed `click`, `fill`, `type`, `press`, `swipe`, `scroll`, `open` or `link` over MCP says `delivery unknown` when the call timed out, was cancelled or lost the connection, so the input may have gone in: read the screen before repeating. A call that hit the server's bound says it too. A refusal such as `stale_ref` says nothing, since it never went out.
+- **fill/type --secret** (`secret` over MCP): the text is shown as `••••••` in the reply's data, warning and failure message, and in the screen listing that follows the action (a field's value). A later plain `snapshot` still shows the field's value. With `type`, give the flag before the text: `type --secret TARGET TEXT`.
+- **Daemon watchdog**: a thread ends the daemon, removing its socket and files first, when a request has run 120 s past the longest timeout (600 s), so a stuck request no longer leaves a daemon that never answers; the CLI starts a fresh one on its next command. `MOBIPILOT_WATCHDOG_MS` replaces the limit, for tests.
+- **iPhone HID**: a touch report that fails to write with a finger down lifts it where it rests, best effort, so the next stroke does not start on a finger still down.
+- **Agent skill**: `skills/mobipilot/SKILL.md` and `evals/evals.json` (six behavioural cases).
 
 ## 0.1.0-alpha.10 — 2026-12-17
 
