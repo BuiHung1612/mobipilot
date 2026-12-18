@@ -2,9 +2,9 @@
 
 The changes to mobipilot, newest first, by release and, within a release, by OpenSpec change: each change's proposal, design, spec deltas and task records are in `openspec/changes/`, and once it is done in `openspec/changes/archive/`, under a directory dated by its archive. Versions are numbered by Semantic Versioning, and a version's section is the notes of its release on GitHub, which `.github/workflows/release.yml` publishes; the changes since the last release are under Unreleased. The crates are on crates.io from `0.1.0-alpha.1`, published by hand after that release, from a later commit, with the packages' new names.
 
-## Unreleased
+## 0.1.0-alpha.11 — 2026-12-18
 
-Ideas taken from a read of `Derrors/iphone-control`; verified on the fake targets and unit tests only, **not on a physical iPhone or Android device**.
+Ideas taken from a read of `Derrors/iphone-control`. Verified on the fake targets and unit tests, and by hand on a real Android phone (Xiaomi, wireless adb) and an iPhone SE (iOS 18.5): the MCP argument check, `delivery unknown`, `--secret` (including the screen listing after it) and the watchdog. **Not exercised on a device: the iPhone HID finger lift** (an error path).
 
 - **MCP refuses an argument a tool does not take**: `{"selecter": "@e3"}` is an `invalid_argument` naming the argument, in a call and in a `batch` step, instead of being dropped with its default used. (A key the CLI/daemon line does not take is still ignored there.)
 - **Delivery on a failed input**: a failed `click`, `fill`, `type`, `press`, `swipe`, `scroll`, `open` or `link` over MCP says `delivery unknown` when the call timed out, was cancelled or lost the connection, so the input may have gone in: read the screen before repeating. A call that hit the server's bound says it too. A refusal such as `stale_ref` says nothing, since it never went out.
