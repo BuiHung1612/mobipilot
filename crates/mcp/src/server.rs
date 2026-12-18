@@ -176,7 +176,12 @@ impl Server {
         mut call: Call,
     ) -> Result<(CallToolResult, Value), ErrorData> {
         let secret = (call.line.get("secret") == Some(&Value::Bool(true)))
-            .then(|| call.line.get("text").and_then(Value::as_str).map(str::to_owned))
+            .then(|| {
+                call.line
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
             .flatten();
         let mut reply = self.send(std::mem::take(&mut call.line)).await?;
         if let Some(said) = results::delivery(tool.action, &reply) {

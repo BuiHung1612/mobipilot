@@ -256,12 +256,18 @@ fn redacted(outcome: Outcome, secret: Option<&str>) -> Outcome {
 
 fn fill(target: &mut Attached, call: &Call, args: &wire::Fill) -> Outcome {
     let outcome = act::fill(target, call, args);
-    redacted(outcome, args.secret.then_some(args.text.as_deref()).flatten())
+    redacted(
+        outcome,
+        args.secret.then_some(args.text.as_deref()).flatten(),
+    )
 }
 
 fn type_text(target: &mut Attached, call: &Call, args: &wire::TypeText) -> Outcome {
     let outcome = act::type_text(target, call, args);
-    redacted(outcome, args.secret.then_some(args.text.as_deref()).flatten())
+    redacted(
+        outcome,
+        args.secret.then_some(args.text.as_deref()).flatten(),
+    )
 }
 
 /// Runs `command` with `args` on the request's target.
@@ -1388,9 +1394,16 @@ mod secret_tests {
         let success = Success::new(json!({"typed": "hunter2", "text": "x hunter2", "n": 1}))
             .warn(Some("field showed hunter2".into()));
         let shown = redacted(Ok(success), Some("hunter2")).unwrap();
-        assert_eq!(shown.data, json!({"typed": MASK, "text": format!("x {MASK}"), "n": 1}));
-        assert_eq!(shown.warning.as_deref(), Some(format!("field showed {MASK}").as_str()));
-        let failure = Failure::new(code::INTERNAL, "hunter2 failed").with_data(json!({"a": ["hunter2"]}));
+        assert_eq!(
+            shown.data,
+            json!({"typed": MASK, "text": format!("x {MASK}"), "n": 1})
+        );
+        assert_eq!(
+            shown.warning.as_deref(),
+            Some(format!("field showed {MASK}").as_str())
+        );
+        let failure =
+            Failure::new(code::INTERNAL, "hunter2 failed").with_data(json!({"a": ["hunter2"]}));
         let shown = redacted(Err(failure), Some("hunter2")).unwrap_err();
         assert_eq!(shown.message, format!("{MASK} failed"));
         assert_eq!(shown.data, Some(json!({"a": [MASK]})));

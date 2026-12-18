@@ -804,11 +804,17 @@ mod tests {
 
     #[test]
     fn an_argument_the_tool_does_not_take_is_named() {
-        let tool = TOOLS.iter().find(|tool| tool.name == "click").expect("a tool");
+        let tool = TOOLS
+            .iter()
+            .find(|tool| tool.name == "click")
+            .expect("a tool");
         let definition = tool.definition(false);
         let unknown = |value| Tool::unknown_arguments(&definition, &arguments(value));
         assert!(unknown(json!({"selector": "@e3", "session": "s", "expect": "x"})).is_empty());
-        assert_eq!(unknown(json!({"selecter": "@e3", "hld": 1})), ["hld", "selecter"]);
+        assert_eq!(
+            unknown(json!({"selecter": "@e3", "hld": 1})),
+            ["hld", "selecter"]
+        );
     }
 
     #[test]

@@ -27,7 +27,9 @@ pub fn of(action: &str, reply: &Reply) -> CallToolResult {
 }
 
 /// The tools whose calls send input to the device.
-const INPUT: [&str; 8] = ["click", "fill", "type", "press", "swipe", "scroll", "open", "link"];
+const INPUT: [&str; 8] = [
+    "click", "fill", "type", "press", "swipe", "scroll", "open", "link",
+];
 
 /// What a call that may have reached the device says of it.
 const UNKNOWN_DELIVERY: &str =
@@ -294,7 +296,11 @@ mod delivery_tests {
     #[test]
     fn a_failed_input_says_whether_repeating_it_is_safe() {
         let failed = |code: &str| Reply::failed(Failure::new(code, "x"));
-        assert!(delivery("click", &failed("deadline_exceeded")).unwrap().contains("unknown"));
+        assert!(
+            delivery("click", &failed("deadline_exceeded"))
+                .unwrap()
+                .contains("unknown")
+        );
         assert_eq!(delivery("click", &failed("stale_ref")), None);
         assert_eq!(delivery("snapshot", &failed("deadline_exceeded")), None);
     }

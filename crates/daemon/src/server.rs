@@ -472,7 +472,10 @@ pub fn run(options: Options) -> Result<Exit, String> {
     let limit = std::env::var("MOBIPILOT_WATCHDOG_MS")
         .ok()
         .and_then(|ms| ms.parse().ok())
-        .map_or(crate::handlers::MAX_TIMEOUT + STUCK_GRACE, Duration::from_millis);
+        .map_or(
+            crate::handlers::MAX_TIMEOUT + STUCK_GRACE,
+            Duration::from_millis,
+        );
     std::thread::spawn(move || watch_stuck(&watched, limit));
     while !daemon.stopping() {
         match ready(&listener, &woken) {
