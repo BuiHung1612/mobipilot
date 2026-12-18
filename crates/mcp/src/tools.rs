@@ -640,6 +640,24 @@ impl Tool {
         })
     }
 
+    /// The names in `arguments` the tool does not take, sorted, so that a
+    /// misspelled parameter is refused instead of dropped and its default
+    /// used in its place. `definition`'s properties are everything a call
+    /// may name: the action's, the table's changes and the envelope's.
+    pub fn unknown_arguments(
+        definition: &rmcp::model::Tool,
+        arguments: &JsonObject,
+    ) -> Vec<String> {
+        let listed = definition.input_schema.get("properties");
+        let mut unknown: Vec<String> = arguments
+            .keys()
+            .filter(|name| listed.and_then(|p| p.get(name.as_str())).is_none())
+            .cloned()
+            .collect();
+        unknown.sort_unstable();
+        unknown
+    }
+
     /// The request a call with `arguments` sends, in `session` unless the
     /// call names another, with relative paths taken from `cwd` and the
     /// durations it names capped by `bound`. Only the parameters
@@ -782,6 +800,21 @@ mod tests {
     /// The line of [`call`].
     fn line(tool: &str, value: Value) -> Map<String, Value> {
         call(tool, value).line
+    }
+
+    #[test]
+    fn an_argument_the_tool_does_not_take_is_named() {
+        let tool = TOOLS
+            .iter()
+            .find(|tool| tool.name == "click")
+            .expect("a tool");
+        let definition = tool.definition(false);
+        let unknown = |value| Tool::unknown_arguments(&definition, &arguments(value));
+        assert!(unknown(json!({"selector": "@e3", "session": "s", "expect": "x"})).is_empty());
+        assert_eq!(
+            unknown(json!({"selecter": "@e3", "hld": 1})),
+            ["hld", "selecter"]
+        );
     }
 
     #[test]

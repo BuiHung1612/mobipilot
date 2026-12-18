@@ -628,6 +628,7 @@ mod tests {
         let (fill, reply) = (
             Command::Fill(crate::args::FillArgs {
                 no_submit: false,
+                secret: false,
                 target: "#note".into(),
                 text: "-5 apples".into(),
                 record_as: None,
@@ -651,6 +652,7 @@ mod tests {
     fn a_field_that_did_not_show_the_text_is_not_recorded() {
         let fill = Command::Fill(crate::args::FillArgs {
             no_submit: false,
+            secret: false,
             target: "#note".into(),
             text: "x".into(),
             record_as: None,

@@ -168,22 +168,37 @@ async fn touches(
 ) -> std::result::Result<Sent, Failed> {
     let origin = tokio::time::Instant::now();
     let mut first = None;
+    // Where the finger rests while a report has put it down and none has
+    // lifted it: a write that fails then lifts it where it rests, best
+    // effort, so that the next stroke does not start on a finger still down.
+    let mut down = None;
     for (written, report) in reports.iter().enumerate() {
         tokio::time::sleep_until(origin + report.at).await;
         let state = match report.contact {
             Contact::Touching => TOUCHSCREEN_STATE_CONTACT,
             Contact::Lifted => TOUCHSCREEN_STATE_RELEASE,
         };
-        client
+        if let Err(error) = client
             .send_report(
                 DIGITIZER_SURFACE_MAIN_TOUCHSCREEN,
                 build_touchscreen_report(state, report.x, report.y, None),
             )
             .await
-            .map_err(|error| Failed {
+        {
+            if let Some((x, y)) = down {
+                let _ = client
+                    .send_report(
+                        DIGITIZER_SURFACE_MAIN_TOUCHSCREEN,
+                        build_touchscreen_report(TOUCHSCREEN_STATE_RELEASE, x, y, None),
+                    )
+                    .await;
+            }
+            return Err(Failed {
                 written,
                 cause: describe(&error),
-            })?;
+            });
+        }
+        down = matches!(report.contact, Contact::Touching).then_some((report.x, report.y));
         first.get_or_insert_with(|| requested.elapsed());
     }
     Ok(Sent {

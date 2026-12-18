@@ -669,10 +669,57 @@ fn after(command: &args::Command) -> Option<&args::After> {
     }
 }
 
+/// What a secret text shows as.
+pub const MASK: &str = "••••••";
+
+/// `reply` with `secret` taken out of every string it holds, so that a text
+/// an agent named a secret reaches neither the reply nor the screen listing
+/// that follows an action, which shows a field's value.
+pub fn redact(reply: &mut Reply, secret: &str) {
+    if secret.is_empty() {
+        return;
+    }
+    fn walk(value: &mut Value, secret: &str) {
+        match value {
+            Value::String(text) => *text = text.replace(secret, MASK),
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, secret)),
+            Value::Object(map) => map.values_mut().for_each(|item| walk(item, secret)),
+            _ => {}
+        }
+    }
+    walk(&mut reply.data, secret);
+    for text in [&mut reply.error, &mut reply.warning].into_iter().flatten() {
+        *text = text.replace(secret, MASK);
+    }
+}
+
+/// The text of a `fill` or `type` that named it a secret.
+fn secret_of(command: &args::Command) -> Option<&str> {
+    match command {
+        args::Command::Fill(a) if a.secret => Some(&a.text),
+        args::Command::Type(a) if a.secret => a.args.last().map(String::as_str),
+        _ => None,
+    }
+}
+
 /// What follows a command that went in: its `--expect` checks, then, with
 /// `delta`, the screen's delta after an action and the listing a wait for an
-/// element brings.
+/// element brings; a secret text taken out of all of it.
 pub(crate) fn follow_up(
+    command: &args::Command,
+    action: &str,
+    reply: Reply,
+    settings: &Settings,
+    delta: bool,
+) -> Reply {
+    let mut followed = followed(command, action, reply, settings, delta);
+    if let Some(secret) = secret_of(command) {
+        redact(&mut followed, secret);
+    }
+    followed
+}
+
+fn followed(
     command: &args::Command,
     action: &str,
     reply: Reply,
@@ -841,6 +888,20 @@ fn with_delta(mut reply: Reply, settings: &Settings) -> Reply {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_secret_is_taken_out_of_the_reply_and_the_listing_after_it() {
+        let mut reply = super::client::Reply {
+            success: true,
+            data: serde_json::json!({"text": "pw1", "after": {"snapshot": "- searchbox \"Search\": pw1"}}),
+            error: None,
+            code: None,
+            warning: Some("field shows pw1".into()),
+        };
+        super::redact(&mut reply, "pw1");
+        assert!(!reply.data.to_string().contains("pw1"), "{}", reply.data);
+        assert_eq!(reply.warning.as_deref(), Some("field shows ••••••"));
+    }
+
     #[test]
     fn only_known_transient_snapshot_reads_are_retried_once() {
         use super::*;
