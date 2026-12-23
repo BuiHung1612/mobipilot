@@ -410,6 +410,12 @@ fn step_of(command: &Command, probe: Option<Probe>, reply: &Reply) -> Option<Ste
             if a.expect_noop {
                 step.argv.push("--expect-noop".into());
             }
+            if let Some(selector) = &a.wait_for {
+                step.argv.extend(["--wait-for".into(), selector.clone()]);
+            }
+            if let Some(timeout) = a.timeout {
+                step.argv.extend(["--timeout".into(), timeout.to_string()]);
+            }
             if a.tree_only {
                 step.argv.push("--tree-only".into());
             }

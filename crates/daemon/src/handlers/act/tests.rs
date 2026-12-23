@@ -960,6 +960,62 @@ fn recorded(driver: &FakeDriver, app: &str, env: &[&str]) -> (Attached, Sent) {
     (target, sent)
 }
 
+/// Exactly one input must leave the handler. Asserting its kind and key also
+/// rejects a tap on a guessed empty area, a drag, and a Return/submit action.
+fn assert_keyboard_hide_key(sent: &Sent, platform: Platform, key: &str) {
+    let expected = keys::resolve(platform, key).unwrap();
+    let sent = sent.lock().unwrap();
+    assert!(
+        matches!(sent.as_slice(), [(_, Input::Key { code, meta })]
+            if *code == expected.code && *meta == expected.meta),
+        "unexpected keyboard hide input: {sent:?}"
+    );
+}
+
+fn keyboard_hide(target: &mut Attached) -> Outcome {
+    super::super::run_on(
+        target,
+        "default",
+        &request(r#"{"action":"press","key":"HideKeyboard"}"#),
+    )
+}
+
+#[test]
+fn keyboard_hide_on_ios_never_touches_app_content_when_escape_does_not_hide_it() {
+    // This keyboard remains up even with no focused field, so Escape cannot
+    // dismiss it. The old fallback dispatched a tap and three swipes here.
+    let driver = FakeDriver::parse("ios").unwrap().with_keyboard(true);
+    let (mut target, sent) = recorded(&driver, FIXTURE, &[]);
+    assert!(keyboard_up(&mut target).unwrap());
+
+    let error = keyboard_hide(&mut target).unwrap_err();
+    assert_eq!(error.code, "keyboard_still_visible");
+    assert!(error.message.contains("explicit keyboard close control"));
+    assert_keyboard_hide_key(&sent, Platform::Ios, "Escape");
+    assert!(keyboard_up(&mut target).unwrap());
+}
+
+#[test]
+fn keyboard_hide_uses_only_the_platform_key_and_a_repeat_sends_nothing() {
+    for (driver, platform, key) in [
+        ("ios", Platform::Ios, "Escape"),
+        ("android", Platform::Android, "Back"),
+    ] {
+        let (mut target, sent) = sliding(driver, Slide::AtOnce, Typing::Keys);
+        click_on(&mut target, "#login-username").unwrap();
+        assert!(keyboard_up(&mut target).unwrap(), "{driver}");
+        sent.lock().unwrap().clear();
+
+        keyboard_hide(&mut target).unwrap();
+        assert_keyboard_hide_key(&sent, platform, key);
+        assert!(!keyboard_up(&mut target).unwrap(), "{driver}");
+
+        sent.lock().unwrap().clear();
+        keyboard_hide(&mut target).unwrap();
+        assert!(sent.lock().unwrap().is_empty(), "{driver}");
+    }
+}
+
 /// Where the taps among `sent` went, in points.
 fn taps(sent: &Sent) -> Vec<Point> {
     sent.lock()
@@ -4054,41 +4110,131 @@ fn a_text_whose_other_matches_are_all_off_screen_picks_the_one_in_view() {
     }
 }
 
-/// Item 4b: a selector or ref that matches nothing says what on the
-/// screen it resembles, by Levenshtein similarity of at least 0.4 over
-/// the labels and identifiers shown, in the message and as
-/// `data.didYouMean`; a query like nothing on screen suggests nothing.
+/// A failed mutation can suggest an exact selector using the previous
+/// observation, but cannot send input or treat a fuzzy label as a match.
 #[test]
-fn a_selector_that_matches_nothing_suggests_the_closest_labels_and_identifiers() {
+fn selector_repair_is_manual_and_preserves_role_and_window() {
     for platform in ["ios", "android"] {
         let driver = FakeDriver::parse(platform).unwrap();
-        let (mut target, _) = recorded(&driver, FIXTURE, &[]);
-        for (aimed, suggested) in [
-            ("text=Usrname", "text=Username"),
-            ("text==Usernam", "text=Username"),
-            ("#tab-logn", "#tab-login"),
+        let (mut target, sent) = recorded(&driver, FIXTURE, &[]);
+        for (aimed, selector, role, evidence) in [
+            (
+                "role=textbox text=Usrname",
+                "#login-username",
+                "textbox",
+                "near_name",
+            ),
+            ("text==Usernam", "#login-username", "textbox", "near_name"),
+            ("#tab-logn", "#tab-login", "button", "near_identifier"),
         ] {
+            super::super::run_on(
+                &mut target,
+                "default",
+                &request(r#"{"action":"snapshot","interactive":true}"#),
+            )
+            .unwrap();
+            let failure = click_within(&mut target, aimed, 100).unwrap_err();
+            assert_eq!(failure.code, "element_not_found", "{platform}: {aimed}");
+            assert!(failure.message.contains("no input sent"), "{failure:?}");
+            assert!(
+                failure.message.contains("inspect a fresh snapshot"),
+                "{failure:?}"
+            );
+            let data = failure.data.unwrap();
+            let repair = &data["selectorRepair"];
+            assert_eq!(repair["kind"], "candidate", "{platform}: {data}");
+            assert_eq!(repair["origin"], FIXTURE, "{platform}: {data}");
+            assert!(repair["revision"].is_u64(), "{platform}: {data}");
+            assert!(repair["window"].is_u64(), "{platform}: {data}");
+            assert_eq!(
+                repair["choices"][0]["selector"], selector,
+                "{platform}: {data}"
+            );
+            assert_eq!(repair["choices"][0]["role"], role, "{platform}: {data}");
+            assert_eq!(
+                repair["choices"][0]["evidence"], evidence,
+                "{platform}: {data}"
+            );
+            assert!(sent.lock().unwrap().is_empty(), "{platform}: {aimed}");
+        }
+        for aimed in ["role=button text=Usrname", "text=qqqqqqqqqqqq"] {
             let failure = click_within(&mut target, aimed, 100).unwrap_err();
             assert_eq!(failure.code, "element_not_found", "{platform}: {aimed}");
             assert!(
                 failure
-                    .message
-                    .contains(&format!("did you mean {suggested}")),
-                "{platform}: {aimed}: {}",
+                    .data
+                    .is_none_or(|d| d.get("selectorRepair").is_none())
+            );
+            assert!(
+                !failure.message.contains("repair candidate"),
+                "{}",
                 failure.message
             );
-            let data = failure.data.unwrap();
-            assert_eq!(data["didYouMean"][0], suggested, "{platform}: {data}");
+            assert!(sent.lock().unwrap().is_empty(), "{platform}: {aimed}");
         }
-        let failure = click_within(&mut target, "text=qqqqqqqqqqqq", 100).unwrap_err();
-        assert_eq!(failure.code, "element_not_found", "{platform}");
-        assert!(
-            !failure.message.contains("did you mean"),
-            "{platform}: {}",
-            failure.message
-        );
-        assert!(failure.data.is_none_or(|d| d.get("didYouMean").is_none()));
     }
+}
+
+#[test]
+fn selector_repair_does_not_cross_a_foreground_app_change() {
+    let driver = FakeDriver::parse("ios").unwrap();
+    let (mut target, sent) = recorded(&driver, FIXTURE, &[]);
+    super::super::run_on(
+        &mut target,
+        "default",
+        &request(r#"{"action":"snapshot","interactive":true}"#),
+    )
+    .unwrap();
+    let existing = target.session("default").last.as_mut().unwrap();
+    let window = existing
+        .windows
+        .iter_mut()
+        .find(|window| window.package.as_deref() == Some(FIXTURE))
+        .unwrap();
+    // Model an older session observation of the same coordinates on a
+    // different app; the live mirror still shows the fixture mismatch.
+    window.package = Some("example.other".into());
+    let failure = click_within(&mut target, "text=Usrname", 100).unwrap_err();
+    assert_eq!(failure.code, "element_not_found");
+    assert!(
+        failure
+            .data
+            .is_none_or(|d| d.get("selectorRepair").is_none())
+    );
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[test]
+fn selector_repair_lists_two_near_controls_but_never_chooses_one() {
+    let driver = FakeDriver::parse("ios").unwrap();
+    let (mut target, sent) = recorded(&driver, PLACEHOLDER, &[]);
+    super::super::run_on(
+        &mut target,
+        "default",
+        &request(r#"{"action":"snapshot","interactive":true}"#),
+    )
+    .unwrap();
+    let failure = click_within(&mut target, "role=button text=Placeholder hilt", 100).unwrap_err();
+    assert_eq!(failure.code, "element_not_found", "{failure:?}");
+    assert!(
+        failure
+            .message
+            .contains("several visible controls are close"),
+        "{failure:?}"
+    );
+    let repair = &failure.data.unwrap()["selectorRepair"];
+    assert_eq!(repair["kind"], "ambiguous", "{repair}");
+    let choices = repair["choices"].as_array().unwrap();
+    assert_eq!(choices.len(), 2, "{repair}");
+    assert!(
+        choices.iter().any(|c| c["selector"] == "#placeholder-hint"),
+        "{repair}"
+    );
+    assert!(
+        choices.iter().any(|c| c["selector"] == "#placeholder-help"),
+        "{repair}"
+    );
+    assert!(sent.lock().unwrap().is_empty());
 }
 
 /// A `wait --text` that times out names the labels on the screen closest to

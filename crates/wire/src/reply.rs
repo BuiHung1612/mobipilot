@@ -364,8 +364,8 @@ pub struct Link {
     pub confirmed: bool,
     /// Whether the screen settled.
     pub settled: bool,
-    /// The link changed nothing on screen (only with `expectNoop`; without
-    /// it a no-op is `no_handler` on iOS).
+    /// No visible change was observed. On iOS with neither `expectNoop`
+    /// nor a matched destination marker, the result is `link_unconfirmed`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub noop: bool,
     /// From the delivery until the screen settled.

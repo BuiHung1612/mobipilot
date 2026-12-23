@@ -96,6 +96,7 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
             app: link.app.clone(),
             no_confirm: link.no_confirm,
             expect_noop: link.expect_noop,
+            wait_for: link.wait_for.clone(),
             tree_only: link.tree_only,
             timeout: link.timeout.into(),
         }),

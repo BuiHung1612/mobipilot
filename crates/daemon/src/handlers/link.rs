@@ -2,12 +2,13 @@
 //! alert of an iOS Simulator confirmed, the screen settled and listed
 //! (change `link-command`).
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mirror::backend::Owner;
-use mirror::{SettleOptions, Signals, SnapshotOptions};
+use mirror::{Condition, MirrorError, Selector, SettleOptions, Signals, SnapshotOptions};
 use serde_json::{Value, json};
 
+use super::aim::{self, Aim};
 use super::{
     Call, DEFAULT_TIMEOUT, FirstTree, bounded, first_tree, front_of, millis, origin, settle_max,
     view,
@@ -108,6 +109,132 @@ fn interactive() -> ::wire::Snapshot {
     }
 }
 
+/// Refs belong to the old tree. Validate a stable destination marker before
+/// dispatch; its presence verifies the screen, not that the URL changed it.
+struct Destination<'a> {
+    selector: Selector,
+    marker: &'a str,
+    app: Option<&'a str>,
+}
+
+fn destination(args: &::wire::Link) -> Result<Option<Destination<'_>>, Failure> {
+    let Some(marker) = args.wait_for.as_deref() else {
+        return Ok(None);
+    };
+    if args.expect_noop {
+        return Err(Failure::new(
+            code::INVALID_ARGUMENT,
+            "use waitFor or expectNoop, not both",
+        ));
+    }
+    let selector = match Aim::parse(marker)? {
+        Aim::Select(selector) => selector,
+        Aim::Exact(text) => aim::exact(&text),
+        Aim::Ref(_) => {
+            return Err(Failure::new(
+                code::INVALID_ARGUMENT,
+                "waitFor needs a destination selector such as id=orders-title, not a ref from a previous screen",
+            ));
+        }
+    };
+    Ok(Some(Destination {
+        selector,
+        marker,
+        app: args.app.as_deref(),
+    }))
+}
+
+fn unconfirmed(observation: &str, marker: Option<&str>) -> Failure {
+    let mut data = json!({"delivery": "accepted", "observation": observation});
+    let cause = if let Some(marker) = marker {
+        data["waitFor"] = marker.into();
+        "the requested screen marker was not observed"
+    } else {
+        "no change was observed; the destination might already be open"
+    };
+    Failure::new(
+        code::LINK_UNCONFIRMED,
+        format!("the OS accepted the URL once, but {cause}; inspect the screen or wait for a destination marker without sending the URL again"),
+    ).with_data(data)
+}
+
+/// A route or its first-use confirmation can arrive after the ordinary
+/// first-effect watch. Only observe after dispatch, except to confirm the
+/// same Open in dialog at most once. An unrelated change never satisfies a marker.
+fn wait_destination(
+    target: &mut Attached,
+    call: &Call,
+    expected: &Destination<'_>,
+    by: Instant,
+    auto_confirm: bool,
+    confirmed: &mut bool,
+) -> Result<(), Failure> {
+    target.catch_up()?;
+    loop {
+        let left = by.saturating_duration_since(Instant::now());
+        let check_alert = auto_confirm && !*confirmed;
+        let slice = if check_alert {
+            left.min(Duration::from_millis(250))
+        } else {
+            left
+        };
+        match target
+            .mirror
+            .wait(&expected.selector, Condition::Appear, slice)
+        {
+            Ok(_) => {
+                if let Some(required) = expected.app {
+                    let (name, is_app) = front(target)?;
+                    if !is_app || name != required {
+                        // A common label on another app's screen is not proof.
+                        let now = Instant::now();
+                        if now >= by {
+                            return Err(unconfirmed("wrong_foreground", Some(expected.marker)));
+                        }
+                        target
+                            .mirror
+                            .run_until((now + Duration::from_millis(100)).min(by))?;
+                        continue;
+                    }
+                }
+                return Ok(());
+            }
+            Err(MirrorError::WaitTimeout { .. }) if Instant::now() >= by => {
+                return Err(unconfirmed("target_not_observed", Some(expected.marker)));
+            }
+            Err(MirrorError::WaitTimeout { .. }) => {
+                if check_alert && confirm_alert(target, call, by)? {
+                    *confirmed = true;
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn confirm_alert(target: &mut Attached, call: &Call, by: Instant) -> Result<bool, Failure> {
+    if Instant::now() >= by || target.mirror.system_dialog().is_none() {
+        return Ok(false);
+    }
+    let listing = view::snapshot(target, call, &interactive())?;
+    let Some(button) = alert_button(&listing) else {
+        return Ok(false);
+    };
+    let Some(left) = by.checked_duration_since(Instant::now()) else {
+        return Ok(false);
+    };
+    super::act::click(
+        target,
+        call,
+        &::wire::Click {
+            target: Some(format!("@{button}")),
+            timeout: Some(left.as_millis() as u64).into(),
+            ..::wire::Click::default()
+        },
+    )?;
+    Ok(true)
+}
+
 pub(super) fn link(target: &mut Attached, call: &Call, args: &::wire::Link) -> Outcome {
     let session = call.session.as_str();
     target.session(session).stuck = None;
@@ -124,7 +251,9 @@ pub(super) fn link(target: &mut Attached, call: &Call, args: &::wire::Link) -> O
         .map(|ms| bounded("timeout", ms))
         .transpose()?;
     settle_max(&args.timeout)?;
+    let expected = destination(args)?;
     let started = Instant::now();
+    let by = started + explicit.unwrap_or(DEFAULT_TIMEOUT);
     let signals = if args.tree_only {
         Signals::TreeOnly
     } else {
@@ -146,32 +275,28 @@ pub(super) fn link(target: &mut Attached, call: &Call, args: &::wire::Link) -> O
     }
     target.mirror.note_window_change();
     let delivering = Instant::now();
-    target.apps.open_url(
-        url,
-        args.app.as_deref().or(fronting.as_deref()),
-        started + explicit.unwrap_or(DEFAULT_TIMEOUT),
-    )?;
-    let mut settle = settle_by(target, delivering, (started, explicit), signals)?;
-    let mut dialog = target.mirror.system_dialog();
-    let mut confirmed = false;
-    if ios && !args.no_confirm && dialog.is_some() {
-        let listing = view::snapshot(target, call, &interactive())?;
-        if let Some(button) = alert_button(&listing) {
-            super::act::click(
-                target,
-                call,
-                &::wire::Click {
-                    target: Some(format!("@{button}")),
-                    ..::wire::Click::default()
-                },
-            )?;
-            confirmed = true;
-            settle = settle_by(target, Instant::now(), (started, explicit), signals)?;
-            dialog = target.mirror.system_dialog();
-        }
+    target
+        .apps
+        .open_url(url, args.app.as_deref().or(fronting.as_deref()), by)?;
+    let mut settle = settle_by(target, Some(delivering), (started, explicit), signals)?;
+    let auto_confirm = ios && !args.no_confirm;
+    let mut confirmed = auto_confirm && confirm_alert(target, call, by)?;
+    if confirmed {
+        settle = settle_by(target, Some(Instant::now()), (started, explicit), signals)?;
     }
+    if let Some(expected) = &expected {
+        wait_destination(target, call, expected, by, auto_confirm, &mut confirmed)?;
+        // The first settle may describe the screen before a delayed route.
+        // Settle the one just observed without a second first-effect wait.
+        settle = settle_by(target, None, (started, Some(by - started)), signals)?;
+    }
+    let mut dialog = target.mirror.system_dialog();
     let (app, is_app) = front(target)?;
-    let noop = !confirmed && dialog.is_none() && settle.changes == 0 && app == before;
+    let noop = expected.is_none()
+        && !confirmed
+        && dialog.is_none()
+        && settle.changes == 0
+        && app == before;
     if args.expect_noop && !noop {
         return Err(Failure::new(
             code::UNEXPECTED_CHANGE,
@@ -182,12 +307,7 @@ pub(super) fn link(target: &mut Attached, call: &Call, args: &::wire::Link) -> O
         ));
     }
     if ios && noop && !args.expect_noop {
-        return Err(Failure::new(
-            code::NO_HANDLER,
-            format!(
-                "{url} changed nothing on screen and raised no alert: no app handles it, or it leads to the screen already in front; pass --expect-noop when no change is the expected result"
-            ),
-        ));
+        return Err(unconfirmed("unchanged", None));
     }
     // A cold-started app answers with its launch splash, which lists nothing
     // to act on: wait, within the call's bound, for the first screen with
@@ -202,10 +322,9 @@ pub(super) fn link(target: &mut Attached, call: &Call, args: &::wire::Link) -> O
             FirstTree::Splash
         )
     {
-        let by = started + explicit.unwrap_or(DEFAULT_TIMEOUT);
         match first_tree(target, &app, None, by)? {
             FirstTree::Shown(_) => {
-                settle = settle_by(target, Instant::now(), (started, explicit), signals)?;
+                settle = settle_by(target, Some(Instant::now()), (started, explicit), signals)?;
                 dialog = target.mirror.system_dialog();
             }
             _ => splash = true,
@@ -279,7 +398,7 @@ struct Settled {
 
 fn settle_by(
     target: &mut Attached,
-    since: Instant,
+    since: Option<Instant>,
     (started, explicit): (Instant, Option<std::time::Duration>),
     signals: Signals,
 ) -> Result<Settled, Failure> {
@@ -293,7 +412,7 @@ fn settle_by(
         ..SettleOptions::default()
     };
     let by = explicit.map(|total| started + total);
-    let (settle, _) = view::settle_after(target, Some(since), (&options, by))?;
+    let (settle, _) = view::settle_after(target, since, (&options, by))?;
     Ok(Settled {
         settled: settle.settled,
         changes: settle.tree_changes + settle.frame_changes,
@@ -303,6 +422,79 @@ fn settle_by(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::driver::{AppControl, AttachOptions, Driver, DriverError, Launch, Launched};
+    use crate::fake::FakeDriver;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    /// Count at the delivery boundary: an idempotent fake UI alone would
+    /// conceal an incorrect second open_url call.
+    struct Counted(Box<dyn AppControl>, Arc<AtomicUsize>);
+
+    impl AppControl for Counted {
+        fn launch(
+            &mut self,
+            app: &str,
+            how: &Launch,
+            deadline: Instant,
+        ) -> Result<Launched, DriverError> {
+            self.0.launch(app, how, deadline)
+        }
+        fn open_url(
+            &mut self,
+            url: &str,
+            app: Option<&str>,
+            deadline: Instant,
+        ) -> Result<(), DriverError> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.open_url(url, app, deadline)
+        }
+        fn terminate(&mut self, app: &str) -> Result<(), DriverError> {
+            self.0.terminate(app)
+        }
+    }
+
+    #[test]
+    fn every_route_is_dispatched_once_even_when_not_observed_or_delayed() {
+        let driver = FakeDriver::parse("ios")
+            .unwrap()
+            .with_latency(Duration::from_millis(1400));
+        let info = driver.discover().unwrap().remove(0);
+        let mut attached = driver.attach(&info, &AttachOptions::default()).unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        attached.apps = Box::new(Counted(attached.apps, count.clone()));
+        let mut target = Attached::new(&info, attached, &Arc::new(Mutex::default()));
+        let cases = [
+            (
+                json!({"action":"link","url":"fixture://system","app":"not.a.fixture","waitFor":"#system-permission"}),
+                Some(code::NO_HANDLER),
+            ),
+            (
+                json!({"action":"link","url":"fixture://system","waitFor":"#system-permission","timeout":8000}),
+                None,
+            ),
+            (
+                json!({"action":"link","url":"fixture://system","waitFor":"#system-permission"}),
+                None,
+            ),
+            (
+                json!({"action":"link","url":"fixture://system","waitFor":"#not-a-screen","timeout":500}),
+                Some(code::LINK_UNCONFIRMED),
+            ),
+        ];
+        for (i, (args, error)) in cases.iter().enumerate() {
+            let req = crate::wire::parse(&args.to_string()).unwrap();
+            let result = super::super::run_on(&mut target, "default", &req);
+            assert_eq!(
+                result.as_ref().err().map(|e| e.code.as_str()),
+                *error,
+                "{args}: {result:?}"
+            );
+            assert_eq!(count.load(Ordering::Relaxed), i + 1, "{args}: redispatched");
+        }
+    }
 
     #[test]
     fn the_confirming_button_is_the_open_one_or_the_other_of_cancel_and_one() {

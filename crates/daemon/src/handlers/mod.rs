@@ -4,6 +4,7 @@
 mod act;
 mod aim;
 mod capabilities;
+mod checkpoint;
 mod link;
 mod tools;
 mod view;
@@ -74,6 +75,22 @@ pub(crate) fn handle(daemon: &Daemon, request: &Request) -> Outcome {
         Command::Clipboard(args) => run(daemon, request, args, tools::clipboard),
         Command::Location(args) => run(daemon, request, args, tools::location),
         Command::Click(args) => run(daemon, request, args, act::click),
+        Command::Checkpoint(args) => {
+            args.validate()
+                .map_err(|message| Failure::new(code::INVALID_ARGUMENT, message))?;
+            if request.device.as_deref().is_none_or(str::is_empty) || request.force {
+                return Err(Failure::new(
+                    code::INVALID_ARGUMENT,
+                    "checkpoint needs one explicit device and cannot take over a claim",
+                ));
+            }
+            let deadline = checkpoint::deadline(args)?;
+            let args = args.clone();
+            on_target(daemon, request, move |attached, call| {
+                checkpoint::run(attached, call, &args, deadline)
+            })
+            .map(|(success, _)| success)
+        }
         Command::Fill(args) => run(daemon, request, args, fill),
         Command::Type(args) => run(daemon, request, args, type_text),
         Command::Press(args) => run(daemon, request, args, act::press),
@@ -114,6 +131,9 @@ pub(crate) fn run_on(target: &mut Attached, session: &str, request: &Request) ->
             Command::Clipboard(args) => tools::clipboard(target, call, args),
             Command::Location(args) => tools::location(target, call, args),
             Command::Click(args) => act::click(target, call, args),
+            Command::Checkpoint(args) => {
+                checkpoint::run(target, call, args, checkpoint::deadline(args)?)
+            }
             Command::Fill(args) => fill(target, call, args),
             Command::Type(args) => type_text(target, call, args),
             Command::Press(args) => act::press(target, call, args),

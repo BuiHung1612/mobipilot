@@ -127,8 +127,10 @@ fn the_cli_lines_cover_every_action() {
         .iter()
         .map(|case| case.line["action"].as_str().expect("an action").to_owned())
         .collect();
+    // This internal, MCP-batch-only action is not offered by the CLI.
     let all: BTreeSet<String> = Command::ACTIONS
         .iter()
+        .filter(|action| **action != "checkpoint")
         .map(|action| (*action).to_owned())
         .collect();
     assert_eq!(covered, all);
@@ -137,9 +139,42 @@ fn the_cli_lines_cover_every_action() {
 #[test]
 fn every_action_s_name_reads_as_its_command() {
     for action in Command::ACTIONS {
-        let request = parse(&line(json!({"action": action})));
+        let value = if action == "checkpoint" {
+            json!({
+                "action": action,
+                "app": "dev.placeholder",
+                "cases": [
+                    {"name":"ready","selector":"#ready","verdict":"pass"},
+                    {"name":"error","selector":"#error","verdict":"fail"}
+                ]
+            })
+        } else {
+            json!({"action": action})
+        };
+        let request = parse(&line(value));
         assert_eq!(request.command.action(), action);
     }
+}
+
+#[test]
+fn checkpoint_round_trips_the_wire_only_cutoff_and_rejects_an_unknown_field() {
+    let mut value = json!({
+        "action":"checkpoint", "device":"a", "session":"test", "app":"dev.placeholder",
+        "trigger":"#search", "notAfterMs":12345, "timeout":2500,
+        "cases":[
+            {"name":"ready","selector":"#ready","verdict":"pass"},
+            {"name":"error","selector":"#error","verdict":"needs_agent"}
+        ],
+        "recovery":{"on":"error","selector":"#retry"}
+    });
+    let request = parse(&line(value.clone()));
+    let Command::Checkpoint(checkpoint) = &request.command else {
+        panic!("incorrect action");
+    };
+    checkpoint.validate().unwrap();
+    assert_eq!(serde_json::to_value(request).unwrap(), value);
+    value["recovery"]["other"] = json!("no");
+    assert!(serde_json::from_value::<Request>(value).is_err());
 }
 
 #[test]

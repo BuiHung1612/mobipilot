@@ -22,13 +22,15 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cli::client::{Data, Endpoint, Failure, Reply};
+use cli::receipt::{Dispatch, Observation, Receipt, Verification};
+use cli::trace::{Source, TerminalTrace};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation,
-    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ServerCapabilities,
-    ServerConfig,
+    ListToolsResult, MetaObject, PaginatedRequestParams, ProgressNotificationParam,
+    ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler};
@@ -37,6 +39,9 @@ use serde_json::{Map, Value, json};
 use crate::sessions::{self, Sessions};
 use crate::tools::{Call, IF_CHANGED, Profile, Tool};
 use crate::{instructions, results};
+
+#[path = "checkpoint.rs"]
+mod checkpoint;
 
 /// The server's name, as `initialize` and `server/discover` answer it.
 pub const NAME: &str = "mobipilot-mcp";
@@ -54,6 +59,11 @@ const GRACE: Duration = Duration::from_secs(5);
 /// failed one names.
 const EXPECT_MS: u64 = 3000;
 const LISTING_LINES: usize = 60;
+const LISTING_BYTES: usize = 8192;
+/// An optional diagnostic must not spend the daemon client's ordinary long
+/// transport timeout, restart a daemon, or delay returning a dispatch receipt.
+const OBSERVE_MAX: Duration = Duration::from_secs(1);
+const WAIT_REPLY_ROOM: Duration = Duration::from_secs(1);
 
 /// How far before the bound a batch starts no further step.
 const BATCH_ROOM: Duration = Duration::from_secs(10);
@@ -74,6 +84,13 @@ pub struct Options {
     pub structured: bool,
 }
 
+fn warn(reply: &mut Reply, note: &str) {
+    reply.warning = Some(match reply.warning.take() {
+        Some(warning) => format!("{warning}; {note}"),
+        None => note.to_owned(),
+    });
+}
+
 /// The refusal of a call that names arguments its tool does not take.
 fn unknown_reply(tool: &str, unknown: &[String]) -> Reply {
     Reply::failed(Failure::new(
@@ -83,6 +100,132 @@ fn unknown_reply(tool: &str, unknown: &[String]) -> Reply {
             unknown.join(", ")
         ),
     ))
+}
+
+/// Refuse malformed guards at the RPC boundary, before the tool table
+/// would discard wrong types or give precedence to one of two guards.
+fn refused(
+    tool: &Tool,
+    definition: &rmcp::model::Tool,
+    args: &Map<String, Value>,
+) -> Option<Reply> {
+    let unknown = Tool::unknown_arguments(definition, args);
+    if !unknown.is_empty() {
+        return Some(unknown_reply(tool.name, &unknown));
+    }
+    let given = |name| args.get(name).filter(|v| !v.is_null());
+    let bad_text =
+        |name| given(name).is_some_and(|v| v.as_str().is_none_or(|t| t.trim().is_empty()));
+    let bad_flag = |name| args.get(name).is_some_and(|v| !v.is_boolean());
+    let invalid = if tool.action == "batch" {
+        if args
+            .get("steps")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+        {
+            Some("batch needs a nonempty array of steps")
+        } else if bad_flag("bail") || bad_flag("snapshot") {
+            Some("batch bail and snapshot must be boolean flags")
+        } else {
+            checkpoint::parse(args).err()
+        }
+    } else if bad_text("expect") || bad_text("expectGone") {
+        Some("expect and expectGone must be nonempty text")
+    } else if given("expect").is_some() && given("expectGone").is_some() {
+        Some("use expect or expectGone, not both")
+    } else if bad_flag("snapshot") {
+        Some("snapshot must be a boolean flag")
+    } else if tool.action == "link"
+        && (bad_text("waitFor")
+            || bad_flag("expectNoop")
+            || (given("waitFor").is_some() && args.get("expectNoop") == Some(&Value::Bool(true))))
+    {
+        Some("link takes a nonempty waitFor selector or the expectNoop boolean flag, not both")
+    } else if tool.action == "open" && bad_flag("wait") {
+        Some("open wait must be a boolean flag")
+    } else if tool.action == "click"
+        && (bad_text("expectTransient") || given("waitResponse").is_some_and(|v| !v.is_u64()))
+    {
+        Some("click expectTransient needs nonempty text and waitResponse takes milliseconds")
+    } else {
+        None
+    }?;
+    Some(Reply::failed(Failure::new(
+        cli::code::INVALID_ARGUMENT,
+        invalid,
+    )))
+}
+
+/// An action result and its terminal evidence. The machine receipt does not
+/// change the typed data or the success bit; even a failed guard retains
+/// the result of the original action.
+struct Step {
+    result: CallToolResult,
+    data: Value,
+    code: Option<String>,
+    receipt: Receipt,
+    observed: bool,
+    blocks_batch: bool,
+}
+
+#[derive(Default)]
+struct Aftermath {
+    failure: Option<Reply>,
+    screen: Option<Reply>,
+    verification_code: Option<String>,
+    observation_code: Option<String>,
+}
+
+/// Scope a timeout diagnostic and discard excess text even when one line is huge.
+fn bounded_listing(text: &str) -> String {
+    let end = text.floor_char_boundary(text.len().min(LISTING_BYTES));
+    let lines: Vec<_> = text[..end].lines().take(LISTING_LINES + 1).collect();
+    let shown = lines.len().min(LISTING_LINES);
+    let mut bounded = lines[..shown].join("\n");
+    if shown < lines.len() || end < text.len() {
+        bounded.push_str("\n(screen excerpt truncated)");
+    }
+    bounded
+}
+
+/// A text wait's daemon timeout already contains a bounded listing and
+/// registered refs. Reuse it instead of taking a second screen. The last
+/// separator in the first line is the daemon's, not one in the quoted
+/// selector; only accept its revision header, not arbitrary error text.
+fn timeout_listing(wait: &Reply) -> Option<String> {
+    if wait.code.as_deref() != Some("wait_timeout") {
+        return None;
+    }
+    if let Some(snapshot) = wait.data["snapshot"].as_str() {
+        return Some(bounded_listing(snapshot));
+    }
+    const SEPARATOR: &str = "; the screen now shows revision ";
+    let error = wait.error.as_deref()?;
+    let end = error.lines().next()?.rfind(SEPARATOR)? + SEPARATOR.len();
+    let evidence = &error[end..];
+    let (revision, header) = evidence.lines().next()?.split_once(", ")?;
+    revision.parse::<u64>().ok()?;
+    if !header.contains(" windows, ") || !header.ends_with(':') {
+        return None;
+    }
+    Some(bounded_listing(&format!("revision {evidence}")))
+}
+
+/// A host can consume these fields without changing any tool's typed result
+/// schema. Text still names actionable uncertainty to clients that omit _meta.
+fn receipt_meta(receipt: Receipt, code: Option<&str>, after: &Aftermath) -> Map<String, Value> {
+    let mut meta = Map::new();
+    meta.insert("receipt".into(), json!(receipt));
+    for (key, value) in [
+        ("code", code),
+        ("verificationCode", after.verification_code.as_deref()),
+        ("observationCode", after.observation_code.as_deref()),
+    ] {
+        if let Some(value) = value {
+            meta.insert(key.into(), value.into());
+        }
+    }
+    meta
 }
 
 /// The server: the daemon's endpoint, its sessions and the tools'
@@ -106,6 +249,7 @@ pub struct Shared {
     /// The instructions card, as `initialize` and `server/discover` carry
     /// it.
     card: String,
+    trace: Option<TerminalTrace>,
 }
 
 impl Server {
@@ -115,6 +259,7 @@ impl Server {
             .filter(|tool| options.profile.serves(tool))
             .map(|tool| (tool, tool.definition(options.structured)))
             .collect();
+        let trace = TerminalTrace::from_env(&cwd, Source::Mcp);
         Server(Arc::new(Shared {
             endpoint,
             checked: cli::client::Checked::default(),
@@ -123,6 +268,7 @@ impl Server {
             cwd,
             tools,
             card: instructions::card(options.profile, options.bound),
+            trace,
         }))
     }
 
@@ -134,7 +280,8 @@ impl Server {
     /// carrying the reply's data as structured content when the server
     /// runs with `--structured`.
     async fn run(&self, tool: &'static Tool, call: Call) -> Result<CallToolResult, ErrorData> {
-        let (mut result, data) = self.answer(tool, call).await?;
+        let by = tokio::time::Instant::now() + self.0.options.bound;
+        let (mut result, data) = self.answer(tool, call, by).await?;
         if self.0.options.structured && result.is_error != Some(true) {
             result.structured_content = Some(results::structured(data));
         }
@@ -147,6 +294,7 @@ impl Server {
         &self,
         tool: &'static Tool,
         call: Call,
+        by: tokio::time::Instant,
     ) -> Result<(CallToolResult, Value), ErrorData> {
         if tool.action == "help" {
             let text = results::lines(&instructions::help());
@@ -163,18 +311,22 @@ impl Server {
             return Ok((results::doctor(&report), report.to_json()));
         }
         if tool.action == "batch" {
-            return self.batch(call).await;
+            return self.batch(call, by).await;
         }
-        self.act(tool, call).await
+        let step = self.act(tool, call, by, &[]).await;
+        Ok((step.result, step.data))
     }
 
-    /// Runs `call` of an ordinary `tool`: its request, then what the call
-    /// asked of the screen once the action went in.
+    /// Runs the action exactly once, then observes what came of it. Neither
+    /// a failed wait nor an unavailable screen can erase its dispatch.
     async fn act(
         &self,
         tool: &'static Tool,
         mut call: Call,
-    ) -> Result<(CallToolResult, Value), ErrorData> {
+        by: tokio::time::Instant,
+        previous_secrets: &[String],
+    ) -> Step {
+        let started = Instant::now();
         let secret = (call.line.get("secret") == Some(&Value::Bool(true)))
             .then(|| {
                 call.line
@@ -183,134 +335,319 @@ impl Server {
                     .map(str::to_owned)
             })
             .flatten();
-        let mut reply = self.send(std::mem::take(&mut call.line)).await?;
-        if let Some(said) = results::delivery(tool.action, &reply) {
-            reply.warning = Some(match reply.warning.take() {
-                Some(warning) => format!("{warning}; {said}"),
-                None => said.to_owned(),
+        let flag = |key| call.line.get(key) == Some(&Value::Bool(true));
+        let open_wait = tool.action == "open" && flag("wait");
+        let link_wait =
+            tool.action == "link" && call.line.get("waitFor").is_some_and(Value::is_string);
+        let link_noop = tool.action == "link" && flag("expectNoop");
+        let response_wait = tool.action == "click" && call.line.contains_key("waitResponse");
+        let transient = tool.action == "click"
+            && call
+                .line
+                .get("expectTransient")
+                .is_some_and(Value::is_string);
+        let mut reply = self
+            .send(std::mem::take(&mut call.line))
+            .await
+            .unwrap_or_else(|_| {
+                Reply::failed(Failure::new(
+                    "internal",
+                    "the daemon exchange failed; the input may have reached the device",
+                ))
             });
+        let mut receipt = Receipt::from_reply(tool.action, &reply);
+        let guard = call.after.expectation().is_some();
+        if !reply.success && guard {
+            receipt.add_verification(Verification::Unverified);
+        }
+        let mut incomplete_native_guard = false;
+        if open_wait || link_wait || link_noop {
+            let observed = reply.success
+                && ((open_wait && reply.data["firstTreeMs"].is_number())
+                    || (link_wait && reply.data["linked"].is_string())
+                    || (link_noop && reply.data["noop"] == true));
+            incomplete_native_guard = !observed;
+            if observed {
+                receipt.verification = Verification::Confirmed;
+            } else {
+                receipt.add_verification(Verification::Unverified);
+            }
+        }
+        if (response_wait && !reply.data["responseMs"].is_number())
+            || (transient && reply.data["transientVerified"] != true)
+        {
+            incomplete_native_guard = true;
+            receipt.add_verification(Verification::Unverified);
+        }
+        if let Some(said) = results::delivery(tool.action, &reply) {
+            warn(&mut reply, said);
         }
         if !call.capped.is_empty() {
-            let capped = call.capped.join("; ");
-            reply.warning = Some(match reply.warning.take() {
-                Some(warning) => format!("{warning}; {capped}"),
-                None => capped,
-            });
+            warn(&mut reply, &call.capped.join("; "));
         }
         if let Some(session) = &call.session {
             self.0.sessions.record(session, tool.action, &reply);
         }
-        if reply.success && !call.after.is_empty() {
-            // The screen that follows shows a field's value: a secret text
-            // is taken out of it.
-            return match self.after(&call).await? {
-                Err(mut failed) => {
-                    if let Some(secret) = &secret {
-                        cli::redact(&mut failed, secret);
-                    }
-                    Ok((results::of(tool.action, &failed), failed.data))
-                }
-                Ok(mut screen) => {
-                    if let (Some(screen), Some(secret)) = (&mut screen, &secret) {
-                        cli::redact(screen, secret);
-                    }
-                    let result = results::of(tool.action, &reply);
-                    let result = match &screen {
-                        Some(screen) => results::then(result, screen),
-                        None => result,
-                    };
-                    Ok((result, reply.data))
-                }
-            };
-        }
-        let Some(session) = &call.session else {
-            return Ok((results::of(tool.action, &reply), reply.data));
+        let mut after = if reply.success && !call.after.is_empty() {
+            self.after(&call, by, &mut receipt).await
+        } else {
+            Aftermath::default()
         };
-        if tool.action == "screenshot" && reply.success {
-            let unchanged = reply.data["image"].as_str().is_some_and(|image| {
-                self.0
-                    .sessions
-                    .screenshot(session, call.device.as_deref(), image)
-            });
-            let result = results::screenshot(&reply, unchanged && call.flag(IF_CHANGED));
-            return Ok((result, reply.data));
+        // An explicit secret in this or an earlier executed batch step can
+        // be echoed by an optional listing or diagnostic of a later step.
+        for secret in previous_secrets.iter().chain(secret.iter()) {
+            cli::redact(&mut reply, secret);
+            if let Some(failure) = &mut after.failure {
+                cli::redact(failure, secret);
+            }
+            if let Some(screen) = &mut after.screen {
+                cli::redact(screen, secret);
+            }
         }
-        Ok((results::of(tool.action, &reply), reply.data))
+        if after.failure.is_none()
+            && let Some(code) = &after.observation_code
+        {
+            warn(
+                &mut reply,
+                &format!(
+                    "screen observation unavailable ({code}); the action's result is unchanged"
+                ),
+            );
+        }
+        let terminal = after.failure.as_ref().unwrap_or(&reply);
+        let mut result = if tool.action == "screenshot" && terminal.success {
+            let unchanged = call.session.as_ref().is_some_and(|session| {
+                terminal.data["image"].as_str().is_some_and(|image| {
+                    self.0
+                        .sessions
+                        .screenshot(session, call.device.as_deref(), image)
+                })
+            });
+            results::screenshot(terminal, unchanged && call.flag(IF_CHANGED))
+        } else {
+            results::of(tool.action, terminal)
+        };
+        if let Some(screen) = &after.screen {
+            result = results::then(result, screen);
+        }
+        if Receipt::applies_to(tool.action) || !call.after.is_empty() {
+            let mut meta = receipt_meta(receipt, terminal.code.as_deref(), &after);
+            if after.failure.is_some() {
+                meta.insert(
+                    "actionResult".into(),
+                    results::structured(reply.data.clone()),
+                );
+            }
+            result.meta = Some(MetaObject(meta));
+        }
+        if let Some(trace) = &self.0.trace {
+            trace.record_with_code(
+                tool.action,
+                terminal.success,
+                receipt,
+                started.elapsed(),
+                terminal.code.as_deref(),
+            );
+        }
+        let blocks_batch = (!reply.success && receipt.dispatch == Dispatch::Unknown)
+            || incomplete_native_guard
+            || (guard && !terminal.success);
+        Step {
+            result,
+            code: terminal.code.clone(),
+            data: reply.data,
+            receipt,
+            // Available or unavailable both mean this step already handled
+            // observation, so a terminating batch must not try it again.
+            observed: receipt.observation != Observation::NotRequested,
+            blocks_batch,
+        }
     }
 
-    /// What `call` asked of the screen once its action went in: the text it
-    /// expected, which a wait polls for, then the screen's delta. Neither
-    /// waits for the screen to settle: the action's own reply came at its
-    /// first effect, and a screen that never rests, a carousel or a banner,
-    /// would cost the 3 s a settle gives up after at every step. `Err` is the
-    /// failure of an expectation, with the screen as it is.
-    async fn after(&self, call: &Call) -> Result<Result<Option<Reply>, Reply>, ErrorData> {
+    /// Wait for the requested marker using the same deadline as the call.
+    /// No settle, retry, or event-wait precedes the condition.
+    async fn after(
+        &self,
+        call: &Call,
+        by: tokio::time::Instant,
+        receipt: &mut Receipt,
+    ) -> Aftermath {
+        let mut after = Aftermath::default();
         if let Some((text, gone)) = call.after.expectation() {
             let state = if gone { "hidden" } else { "visible" };
+            let left = by.saturating_duration_since(tokio::time::Instant::now());
+            let ms = (left.as_millis() as u64).min(EXPECT_MS);
             let waited = self
-                .ask(
+                .wait_after(
                     call,
-                    "wait",
-                    json!({"text": text, "state": state, "timeout": EXPECT_MS}),
+                    json!({"text": text, "state": state, "timeout": ms}),
+                    by,
                 )
-                .await?;
-            if !waited.success {
-                let screen = self.ask(call, "snapshot", json!({"delta": false})).await?;
-                let listing = screen.data["snapshot"].as_str().unwrap_or_default();
-                let listing: Vec<&str> = listing.lines().take(LISTING_LINES).collect();
-                let says = if gone { "still shows" } else { "did not show" };
-                return Ok(Err(Reply::failed(Failure::new(
+                .await;
+            let verdict = Receipt::wait_result(Some(&waited));
+            receipt.add_verification(verdict);
+            if verdict != Verification::Confirmed {
+                after.verification_code = waited.code.clone();
+                let mut diagnostic = timeout_listing(&waited);
+                if diagnostic.is_none() {
+                    match self.observe(call, false, by).await {
+                        Ok(screen) => {
+                            diagnostic = screen.data["snapshot"].as_str().map(bounded_listing);
+                        }
+                        Err(code) => after.observation_code = Some(code),
+                    }
+                }
+                receipt.observation = if diagnostic.is_some() {
+                    Observation::Available
+                } else {
+                    Observation::Unavailable
+                };
+                let says = if verdict == Verification::Unmet {
+                    let problem = if gone { "still shows" } else { "did not show" };
+                    format!("{text:?} {problem} within {ms} ms of the action")
+                } else {
+                    let code = waited.code.as_deref().unwrap_or("no_usable_wait_reply");
+                    format!("could not verify whether {text:?} was {state} ({code})")
+                };
+                let observed = diagnostic.map_or_else(
+                    || {
+                        let code = after
+                            .observation_code
+                            .as_deref()
+                            .unwrap_or("no_usable_snapshot");
+                        format!("screen observation unavailable ({code})")
+                    },
+                    |listing| format!("the screen shows:\n{listing}"),
+                );
+                let sent = match receipt.dispatch {
+                    Dispatch::Accepted => {
+                        "the action was already dispatched; inspect or wait without replaying it"
+                    }
+                    Dispatch::Unknown => "delivery is unknown; inspect before repeating the action",
+                    _ => "inspect the current state before taking another action",
+                };
+                after.failure = Some(Reply::failed(Failure::new(
                     cli::code::EXPECTATION_FAILED,
-                    format!(
-                        "{text:?} {says} within {EXPECT_MS} ms of the action; the screen shows:\n{}",
-                        listing.join("\n")
-                    ),
-                ))));
+                    format!("{says}; {sent}; {observed}"),
+                )));
+                return after;
             }
         }
-        if call.after.snapshot {
-            let screen = self.ask(call, "snapshot", json!({})).await?;
-            return Ok(Ok(Some(screen).filter(|screen| screen.success)));
+        if call.after.snapshot
+            && (call.after.expectation().is_some() || receipt.observation != Observation::Available)
+        {
+            match self.observe(call, true, by).await {
+                Ok(screen) => {
+                    receipt.observation = Observation::Available;
+                    after.screen = Some(screen);
+                }
+                Err(code) => {
+                    receipt.observation = Observation::Unavailable;
+                    after.observation_code = Some(code);
+                }
+            }
         }
-        Ok(Ok(None))
+        after
     }
 
-    /// The tool `name` called with `arguments` in `call`'s session and on
-    /// its device.
-    async fn ask(&self, call: &Call, name: &str, mut arguments: Value) -> Result<Reply, ErrorData> {
-        let Some((tool, definition)) = self.0.tools.iter().find(|(tool, _)| tool.name == name)
-        else {
-            return Ok(Reply::failed(Failure::new(
-                cli::code::INVALID_ARGUMENT,
-                format!("{name} is not served"),
-            )));
-        };
-        if let Some(object) = arguments.as_object_mut() {
-            if let Some(session) = &call.session {
-                object.insert("session".to_owned(), session.clone().into());
-            }
-            if let Some(device) = &call.device {
-                object.insert("device".to_owned(), device.clone().into());
+    /// Build a read request in the action's session/on the same target.
+    fn read_line(&self, call: &Call, name: &str, mut args: Value) -> Option<Map<String, Value>> {
+        let (tool, definition) = self.0.tools.iter().find(|(tool, _)| tool.name == name)?;
+        if let Some(object) = args.as_object_mut() {
+            for (key, value) in [("session", &call.session), ("device", &call.device)] {
+                if let Some(value) = value {
+                    object.insert(key.to_owned(), value.clone().into());
+                }
             }
         }
-        let arguments = arguments.as_object().cloned().unwrap_or_default();
-        let ask = tool.call(
-            definition,
-            &arguments,
-            &self.0.sessions.own,
-            &self.0.cwd,
-            self.0.options.bound,
-        );
-        self.send(ask.line).await
+        let args = args.as_object()?;
+        Some(
+            tool.call(
+                definition,
+                args,
+                &self.0.sessions.own,
+                &self.0.cwd,
+                self.0.options.bound,
+            )
+            .line,
+        )
+    }
+
+    async fn wait_after(&self, call: &Call, args: Value, by: tokio::time::Instant) -> Reply {
+        let no_reply = |code: &str| {
+            Reply::failed(Failure::new(
+                code,
+                "no usable reply from the verification wait",
+            ))
+        };
+        let Some(line) = self.read_line(call, "wait", args) else {
+            return no_reply(cli::code::INVALID_ARGUMENT);
+        };
+        let ms = line
+            .get("timeout")
+            .and_then(Value::as_u64)
+            .unwrap_or(EXPECT_MS);
+        let now = tokio::time::Instant::now();
+        if now >= by {
+            return no_reply(cli::code::DAEMON_TIMEOUT);
+        }
+        let deadline = by.min(now + Duration::from_millis(ms) + WAIT_REPLY_ROOM);
+        match tokio::time::timeout_at(deadline, self.send(line)).await {
+            Ok(Ok(reply)) => reply,
+            Ok(Err(_)) => no_reply("internal"),
+            Err(_) => no_reply(cli::code::DAEMON_TIMEOUT),
+        }
+    }
+
+    /// One bounded, existing-daemon-only screen read. Even when it fails
+    /// the action result remains usable; no reconnect/redispatch follows.
+    async fn observe(
+        &self,
+        call: &Call,
+        delta: bool,
+        by: tokio::time::Instant,
+    ) -> Result<Reply, String> {
+        let line = self
+            .read_line(call, "snapshot", json!({"delta": delta}))
+            .ok_or_else(|| "snapshot_not_served".to_owned())?;
+        let now = tokio::time::Instant::now();
+        let budget = OBSERVE_MAX.min(by.saturating_duration_since(now));
+        if budget.is_zero() {
+            return Err(cli::code::DAEMON_TIMEOUT.to_owned());
+        }
+        let endpoint = self.0.endpoint.clone();
+        let work = blocking(move || {
+            cli::client::observe_once(&endpoint, &line, Data::WithoutRefs, budget)
+        });
+        match tokio::time::timeout_at(now + budget, work).await {
+            Ok(Ok(Some(reply))) if reply.success && Receipt::has_snapshot(&reply) => Ok(reply),
+            Ok(Ok(Some(reply))) => Err(reply
+                .code
+                .unwrap_or_else(|| "no_usable_snapshot".to_owned())),
+            _ => Err("snapshot_unavailable".to_owned()),
+        }
     }
 
     /// Runs the steps of a `batch` in order, each as the call of its tool
     /// would be, and answers with every step's result and the screen's
-    /// delta after the last. It stops at the first failure unless `bail` is
-    /// false, and before a step that would start too near the bound.
-    async fn batch(&self, call: Call) -> Result<(CallToolResult, Value), ErrorData> {
+    /// delta after the last. A failed guard or unknown delivery always
+    /// stops; `bail: false` only continues other failures. No step starts
+    /// too near the bound.
+    async fn batch(
+        &self,
+        call: Call,
+        by: tokio::time::Instant,
+    ) -> Result<(CallToolResult, Value), ErrorData> {
         let started = std::time::Instant::now();
         let steps = call.line["steps"].as_array().cloned().unwrap_or_default();
+        let checkpoint = checkpoint::parse(&call.line)
+            .map_err(|message| ErrorData::invalid_params(message.to_owned(), None))?;
+        if checkpoint.is_some() && self.0.options.profile != Profile::All {
+            return Err(ErrorData::invalid_params(
+                "checkpoint is not served by the read-only profile",
+                None,
+            ));
+        }
         let bail = call.line.get("bail") != Some(&Value::Bool(false));
         let snapshot = call.line.get("snapshot") != Some(&Value::Bool(false));
         let room = self.0.options.bound.saturating_sub(BATCH_ROOM);
@@ -318,6 +655,7 @@ impl Server {
         let (mut texts, mut data) = (Vec::new(), Vec::new());
         let mut failed = false;
         let mut last = None;
+        let mut secrets = Vec::new();
         for (index, step) in steps.iter().enumerate() {
             let n = index + 1;
             if started.elapsed() >= room {
@@ -336,6 +674,23 @@ impl Server {
             let found = self.0.tools.iter().find(|(tool, _)| {
                 tool.name == name && !crate::tools::STANDALONE.contains(&tool.name)
             });
+            if name == "checkpoint" {
+                let outcome = checkpoint::run(
+                    self,
+                    &call,
+                    checkpoint.clone().expect("terminal checkpoint preflight"),
+                    by,
+                    &secrets,
+                )
+                .await;
+                texts.push(format!("[{n}/{total}] checkpoint\n{}", outcome.text));
+                data.push(outcome.entry);
+                failed |= !outcome.pass;
+                // Do not infer an outcome from a separate later listing or
+                // take a second snapshot using a prefix step's device.
+                last = None;
+                break;
+            }
             let Some((tool, definition)) = found else {
                 texts.push(format!(
                     "✗ step {n} of {total}: {name:?} is no tool a step can be"
@@ -343,13 +698,24 @@ impl Server {
                 failed = true;
                 break;
             };
-            let unknown = Tool::unknown_arguments(definition, &arguments);
-            if !unknown.is_empty() {
-                let reply = unknown_reply(&name, &unknown);
+            if let Some(reply) = refused(tool, definition, &arguments) {
                 texts.push(format!(
                     "✗ step {n} of {total}: {}",
                     reply.error.as_deref().unwrap_or_default()
                 ));
+                data.push(json!({
+                    "tool": name, "success": false, "code": reply.code,
+                    "receipt": Receipt::NOT_DISPATCHED,
+                }));
+                if let Some(trace) = &self.0.trace {
+                    trace.record_with_code(
+                        tool.action,
+                        false,
+                        Receipt::NOT_DISPATCHED,
+                        Duration::ZERO,
+                        reply.code.as_deref(),
+                    );
+                }
                 failed = true;
                 break;
             }
@@ -367,18 +733,52 @@ impl Server {
                 &self.0.cwd,
                 self.0.options.bound,
             );
-            let own_snapshot = step_call.after.snapshot;
             let (session, device) = (step_call.session.clone(), step_call.device.clone());
-            let (result, step_data) = self.act(tool, step_call).await?;
-            let ok = result.is_error != Some(true);
+            let secret = (step_call.line.get("secret") == Some(&Value::Bool(true)))
+                .then(|| {
+                    step_call
+                        .line
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .flatten();
+            let step = self.act(tool, step_call, by, &secrets).await;
+            if let Some(secret) = secret {
+                secrets.push(secret);
+            }
+            let ok = step.result.is_error != Some(true);
             texts.push(format!(
                 "[{n}/{total}] {name}\n{}",
-                results::text_of(&result)
+                results::text_of(&step.result)
             ));
-            data.push(
-                json!({"tool": name, "success": ok, "result": results::structured(step_data)}),
-            );
-            last = Some((tool, session, device, own_snapshot));
+            let mut entry =
+                json!({"tool": name, "success": ok, "result": results::structured(step.data)});
+            if Receipt::applies_to(tool.action) {
+                entry["receipt"] = json!(step.receipt);
+            }
+            if let Some(code) = step.code {
+                entry["code"] = code.into();
+            }
+            if let Some(meta) = step.result.meta {
+                for key in ["verificationCode", "observationCode"] {
+                    if let Some(value) = meta.0.get(key) {
+                        entry[key] = value.clone();
+                    }
+                }
+            }
+            data.push(entry);
+            last = Some((tool, session, device, step.observed));
+            if step.blocks_batch {
+                failed = true;
+                if ok && n < total {
+                    texts.push(format!(
+                        "⚠ stopped before step {} of {total}: the preceding dispatch or requested condition was not confirmed",
+                        n + 1
+                    ));
+                }
+                break;
+            }
             if !ok {
                 failed = true;
                 if bail {
@@ -386,9 +786,10 @@ impl Server {
                 }
             }
         }
-        if let Some((tool, session, device, own_snapshot)) = last
+        let mut batch_observation = None;
+        if let Some((tool, session, device, observed)) = last
             && snapshot
-            && !own_snapshot
+            && !observed
             && tool.effect == crate::tools::Effect::Acts
         {
             let screen_call = Call {
@@ -399,18 +800,56 @@ impl Server {
                 capped: Vec::new(),
                 after: Default::default(),
             };
-            let screen = self.ask(&screen_call, "snapshot", json!({})).await?;
-            if screen.success {
-                texts.push(results::text_of(&results::of("snapshot", &screen)));
+            match self.observe(&screen_call, true, by).await {
+                Ok(mut screen) => {
+                    for secret in &secrets {
+                        cli::redact(&mut screen, secret);
+                    }
+                    texts.push(results::text_of(&results::of("snapshot", &screen)));
+                    batch_observation = Some(json!({"observation": Observation::Available}));
+                }
+                Err(code) => {
+                    texts.push(format!("⚠ final screen observation unavailable ({code}); step results are unchanged"));
+                    batch_observation =
+                        Some(json!({"observation": Observation::Unavailable, "code": code}));
+                }
             }
         }
         let text = texts.join("\n\n");
-        let result = if failed {
+        let mut result = if failed {
             CallToolResult::error(vec![ContentBlock::text(text)])
         } else {
             CallToolResult::success(vec![ContentBlock::text(text)])
         };
-        Ok((result, json!({"steps": data})))
+        let structured = json!({"steps": data});
+        // Errors keep their existing text/absent structuredContent. Plain
+        // success also has no structuredContent, so carry its small step
+        // receipts without duplicating the tool results or UI listings.
+        let mut meta = Map::new();
+        if failed {
+            meta.insert("steps".into(), structured["steps"].clone());
+        } else if !self.0.options.structured {
+            let compact = structured["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|step| {
+                    let mut receipt = step.as_object()?.clone();
+                    receipt.remove("result");
+                    Some(Value::Object(receipt))
+                })
+                .collect::<Vec<_>>();
+            if !compact.is_empty() {
+                meta.insert("steps".into(), compact.into());
+            }
+        }
+        if let Some(observation) = batch_observation {
+            meta.insert("batchObservation".into(), observation);
+        }
+        if !meta.is_empty() {
+            result.meta = Some(MetaObject(meta));
+        }
+        Ok((result, structured))
     }
 
     /// Sends one request line to the daemon and waits for its reply, as
@@ -468,12 +907,22 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let started = Instant::now();
         let Some((tool, definition)) = self
             .0
             .tools
             .iter()
             .find(|(tool, _)| tool.name == request.name)
         else {
+            if let Some(trace) = &self.0.trace {
+                trace.record_with_code(
+                    "invalid",
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    Some(cli::code::INVALID_ARGUMENT),
+                );
+            }
             let message = match crate::tools::TOOLS
                 .iter()
                 .find(|tool| tool.name == request.name)
@@ -493,9 +942,27 @@ impl ServerHandler for Server {
             return Err(ErrorData::invalid_params(message, None));
         };
         let arguments = request.arguments.unwrap_or_default();
-        let unknown = Tool::unknown_arguments(definition, &arguments);
-        if !unknown.is_empty() {
-            return Ok(results::of(tool.action, &unknown_reply(tool.name, &unknown)).into());
+        if let Some(reply) = refused(tool, definition, &arguments) {
+            if let Some(trace) = &self.0.trace
+                && tool.action != "batch"
+            {
+                trace.record_with_code(
+                    tool.action,
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    reply.code.as_deref(),
+                );
+            }
+            let mut result = results::of(tool.action, &reply);
+            if Receipt::applies_to(tool.action) || tool.action == "batch" {
+                result.meta = Some(MetaObject(receipt_meta(
+                    Receipt::NOT_DISPATCHED,
+                    Some(cli::code::INVALID_ARGUMENT),
+                    &Aftermath::default(),
+                )));
+            }
+            return Ok(result.into());
         }
         let bound = self.0.options.bound;
         let call = tool.call(

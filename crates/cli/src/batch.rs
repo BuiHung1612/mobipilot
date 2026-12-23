@@ -2,11 +2,12 @@
 //! array of argv arrays on standard input, run in order on the client, each
 //! one request to the daemon. `--bail` stops at the first failure. In JSON
 //! mode the output is one array of `{command, success, result, error}` plus
-//! `code` and `warning` when set; otherwise each command's output in turn,
+//! `code`, `warning` and an input receipt when set; otherwise each command's output in turn,
 //! a blank line between them. The exit status is 1 when any command failed.
 
 use std::io::Read;
 use std::path::Path;
+use std::time::Instant;
 
 use clap::parser::ValueSource;
 use clap::{CommandFactory, FromArgMatches};
@@ -15,6 +16,8 @@ use serde_json::{Map, Value};
 use crate::args::{BatchArgs, Cli, Command};
 use crate::client::{Failure, Reply};
 use crate::code::{EXPECTATION_FAILED, INVALID_ARGUMENT, UNKNOWN_COMMAND};
+use crate::receipt::Receipt;
+use crate::trace::{Source, TerminalTrace};
 use crate::{Settings, execute, output, write};
 
 /// Splits a command line into words as a POSIX shell does: whitespace
@@ -282,7 +285,7 @@ fn entries(args: &BatchArgs) -> Result<(Vec<Entry>, Secrets), Failure> {
 }
 
 /// One entry of the JSON array.
-fn result_entry(argv: &[String], reply: &Reply) -> Value {
+fn result_entry(argv: &[String], reply: &Reply, receipt: Option<Receipt>) -> Value {
     let mut entry = Map::new();
     entry.insert("command".into(), argv.to_vec().into());
     entry.insert("success".into(), reply.success.into());
@@ -293,6 +296,9 @@ fn result_entry(argv: &[String], reply: &Reply) -> Value {
     }
     if let Some(warning) = &reply.warning {
         entry.insert("warning".into(), warning.clone().into());
+    }
+    if let Some(receipt) = receipt {
+        entry.insert("receipt".into(), serde_json::json!(receipt));
     }
     Value::Object(entry)
 }
@@ -391,9 +397,41 @@ fn redacted(mut reply: Reply, secrets: &[(String, String)]) -> Reply {
 
 /// Runs a batch and returns the exit status.
 pub fn run(args: &BatchArgs, settings: &Settings, cwd: &Path) -> i32 {
+    let terminal = TerminalTrace::from_env(cwd, Source::Cli);
+    run_with_trace(args, settings, cwd, terminal.as_ref())
+}
+
+pub(crate) fn run_with_trace(
+    args: &BatchArgs,
+    settings: &Settings,
+    cwd: &Path,
+    terminal: Option<&TerminalTrace>,
+) -> i32 {
+    let started = Instant::now();
     let (entries, secrets) = match entries(args) {
         Ok(found) => found,
-        Err(failure) => return crate::finish(settings.json, "", &Reply::failed(failure)),
+        Err(failure) => {
+            if let Some(trace) = terminal {
+                trace.record_with_code(
+                    "invalid",
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    Some(&failure.code),
+                );
+            }
+            let reply = Reply::failed(failure);
+            crate::evidence::capture(
+                args,
+                cwd,
+                None,
+                "",
+                &reply,
+                Receipt::NOT_DISPATCHED,
+                crate::evidence::Scope::Ended(None),
+            );
+            return crate::finish(settings.json, "", &reply);
+        }
     };
     let mut results = Vec::new();
     let mut failed = false;
@@ -411,10 +449,13 @@ pub fn run(args: &BatchArgs, settings: &Settings, cwd: &Path) -> i32 {
         if argv.is_empty() {
             continue;
         }
-        let (action, reply) = match problem {
+        let started = Instant::now();
+        let (action, reply, receipt, evidence_settings) = match problem {
             Some(problem) => (
                 String::new(),
                 Reply::failed(Failure::new(INVALID_ARGUMENT, problem)),
+                Receipt::NOT_DISPATCHED,
+                None,
             ),
             None => match parse(&argv, settings) {
                 Ok((mut command, entry_settings)) => {
@@ -429,7 +470,7 @@ pub fn run(args: &BatchArgs, settings: &Settings, cwd: &Path) -> i32 {
                     {
                         reply.error = Some(with_selector_hint(&argv, &error));
                     }
-                    let mut reply = crate::follow_up(
+                    let (mut reply, receipt) = crate::follow_up(
                         &command,
                         &action,
                         reply,
@@ -446,15 +487,59 @@ pub fn run(args: &BatchArgs, settings: &Settings, cwd: &Path) -> i32 {
                         &entry_settings,
                         cwd,
                     );
-                    (action, reply)
+                    (action, reply, receipt, Some(entry_settings))
                 }
-                Err(failure) => (String::new(), Reply::failed(failure)),
+                Err(failure) => (
+                    String::new(),
+                    Reply::failed(failure),
+                    Receipt::NOT_DISPATCHED,
+                    None,
+                ),
             },
         };
         let reply = redacted(reply, &secrets);
+        if let Some(trace) = terminal {
+            let name = if action.is_empty() {
+                "invalid"
+            } else {
+                &action
+            };
+            trace.record_with_code(
+                name,
+                reply.success,
+                receipt,
+                started.elapsed(),
+                reply.code.as_deref(),
+            );
+        }
+        let should_stop =
+            !reply.success && (args.bail || reply.code.as_deref() == Some(EXPECTATION_FAILED));
+        if !failed && !reply.success {
+            let redact = |reply| redacted(reply, &secrets);
+            let target = evidence_settings
+                .as_ref()
+                .filter(|_| {
+                    Receipt::applies_to(&action)
+                        || matches!(action.as_str(), "get" | "ocr" | "screenshot" | "logs")
+                })
+                .map(|settings| crate::evidence::Target {
+                    settings,
+                    redact: &redact,
+                });
+            let scope = if should_stop || Some(index) == last {
+                crate::evidence::Scope::Ended(target)
+            } else {
+                crate::evidence::Scope::Continuing
+            };
+            crate::evidence::capture(args, cwd, Some(index + 1), &action, &reply, receipt, scope);
+        }
         failed |= !reply.success;
         if settings.json {
-            results.push(result_entry(&shown, &reply));
+            results.push(result_entry(
+                &shown,
+                &reply,
+                Receipt::applies_to(&action).then_some(receipt),
+            ));
         } else {
             let (out, err) = output::human(&action, &reply);
             if !out.is_empty() {
@@ -466,7 +551,7 @@ pub fn run(args: &BatchArgs, settings: &Settings, cwd: &Path) -> i32 {
             }
             write(&mut std::io::stderr().lock(), &err);
         }
-        if !reply.success && (args.bail || reply.code.as_deref() == Some(EXPECTATION_FAILED)) {
+        if should_stop {
             break;
         }
     }

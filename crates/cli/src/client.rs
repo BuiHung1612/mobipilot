@@ -1,7 +1,8 @@
 //! Talking to the daemon as agent-browser's CLI talks to its own: a fresh
 //! connection to the Unix socket per request, one JSON line out, one back,
-//! up to five attempts on transient errors with 200 ms times the attempt
-//! between them, and a read timeout of 30 s or the command's own timeout
+//! up to five attempts on transient errors before a send (or for reads),
+//! with 200 ms times the attempt between them, and a read timeout of 30 s
+//! or the command's own timeout
 //! plus 10 s, whichever is longer, so waits report their own timeout.
 //!
 //! The first command starts the daemon. Before each request the CLI reads
@@ -192,7 +193,13 @@ enum Attempt {
     Failed(Failure),
 }
 
-fn attempt(socket: &Path, line: &str, timeout: Duration, data: Data) -> Attempt {
+fn attempt(
+    socket: &Path,
+    line: &str,
+    timeout: Duration,
+    data: Data,
+    retry_after_send: bool,
+) -> Attempt {
     let mut stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
@@ -201,14 +208,25 @@ fn attempt(socket: &Path, line: &str, timeout: Duration, data: Data) -> Attempt 
         Err(e) if e.kind() == ErrorKind::WouldBlock => return Attempt::Transient(e.to_string()),
         Err(e) => return Attempt::Unreachable(e.to_string()),
     };
+    let interrupted = |reason: String| {
+        if retry_after_send {
+            Attempt::Transient(reason)
+        } else {
+            Attempt::Failed(Failure::new(
+                DAEMON_UNAVAILABLE,
+                format!("{reason}; the action may have run and was not sent again"),
+            ))
+        }
+    };
     let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(timeout.min(Duration::from_secs(5))));
     if let Err(e) = stream.write_all(line.as_bytes()) {
-        return Attempt::Transient(format!("cannot send the request: {e}"));
+        // A partial write can already have delivered the request.
+        return interrupted(format!("cannot send the request: {e}"));
     }
     let mut reply = String::new();
     match BufReader::new(stream).read_line(&mut reply) {
-        Ok(0) => Attempt::Transient("the daemon closed the connection without a reply".into()),
+        Ok(0) => interrupted("the daemon closed the connection without a reply".into()),
         Ok(_) => match Reply::parse(&reply, data) {
             Some(reply) => Attempt::Reply(reply),
             None => Attempt::Failed(Failure::new(
@@ -226,7 +244,7 @@ fn attempt(socket: &Path, line: &str, timeout: Duration, data: Data) -> Attempt 
             ))
         }
         Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::BrokenPipe) => {
-            Attempt::Transient(e.to_string())
+            interrupted(e.to_string())
         }
         Err(e) => Attempt::Failed(Failure::new(DAEMON_UNAVAILABLE, e.to_string())),
     }
@@ -272,12 +290,30 @@ fn send(socket: &Path, request: &Map<String, Value>, data: Data) -> Result<Reply
     let mut line = Value::Object(request.clone()).to_string();
     line.push('\n');
     let timeout = read_timeout(request);
+    // Only known reads can reconnect after writing: a lost acknowledgment
+    // of an input is not proof it did not run. Unknown future actions fail closed.
+    let retry_after_send = matches!(
+        request.get("action").and_then(Value::as_str),
+        Some(
+            "status"
+                | "devices"
+                | "doctor"
+                | "capabilities"
+                | "snapshot"
+                | "diff_snapshot"
+                | "get"
+                | "wait"
+                | "screenshot"
+                | "ocr"
+                | "logs"
+        )
+    );
     let mut last = String::new();
     for attempt_number in 0..ATTEMPTS {
         if attempt_number > 0 {
             std::thread::sleep(BACKOFF * attempt_number);
         }
-        match attempt(socket, &line, timeout, data) {
+        match attempt(socket, &line, timeout, data, retry_after_send) {
             Attempt::Reply(reply) => return Ok(reply),
             Attempt::Failed(failure) => return Err(Unsent::Failed(failure)),
             Attempt::Unreachable(reason) => {
@@ -469,6 +505,59 @@ fn stops(request: &Map<String, Value>) -> bool {
 /// daemon.
 pub fn call(endpoint: &Endpoint, request: &Map<String, Value>) -> Result<Reply, Failure> {
     call_reading(endpoint, request, Data::Whole)
+}
+
+/// A single best-effort snapshot on an existing daemon. A diagnostic must
+/// not start a daemon, replay a read, or wait out the ordinary 30 s transport floor.
+pub fn observe_once(
+    endpoint: &Endpoint,
+    request: &Map<String, Value>,
+    data: Data,
+    timeout: Duration,
+) -> Option<Reply> {
+    if request.get("action").and_then(Value::as_str) != Some("snapshot") {
+        return None;
+    }
+    let socket = endpoint.socket();
+    check_socket(&socket).ok()?;
+    let line = format!("{}\n", Value::Object(request.clone()));
+    match attempt(&socket, &line, timeout, data, false) {
+        Attempt::Reply(reply) => Some(reply),
+        _ => None,
+    }
+}
+
+/// A bounded diagnostic on an existing daemon only. This route cannot
+/// start a daemon, replay a call or send input to the device.
+pub(crate) fn evidence_once(
+    endpoint: &Endpoint,
+    request: &Map<String, Value>,
+    timeout: Duration,
+) -> Option<Reply> {
+    if request.get("force").and_then(Value::as_bool) == Some(true) {
+        return None;
+    }
+    let cap = match request.get("action").and_then(Value::as_str) {
+        Some("status") => 1024 * 1024,
+        Some("screenshot") => 3 * 1024 * 1024,
+        Some("logs") => 256 * 1024,
+        _ => return None,
+    };
+    let socket = endpoint.socket();
+    check_socket(&socket).ok()?;
+    let mut stream = UnixStream::connect(socket).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    writeln!(stream, "{}", Value::Object(request.clone())).ok()?;
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .take(cap)
+        .read_line(&mut reply)
+        .ok()?;
+    if !reply.ends_with('\n') {
+        return None;
+    }
+    Reply::parse(&reply, Data::Whole)
 }
 
 /// [`call`], the reply's `data` read as `data` says.
@@ -690,9 +779,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(400));
             drop(held);
         });
-        let Attempt::Failed(failure) =
-            attempt(&socket, "{}\n", Duration::from_millis(100), Data::Whole)
-        else {
+        let Attempt::Failed(failure) = attempt(
+            &socket,
+            "{}\n",
+            Duration::from_millis(100),
+            Data::Whole,
+            true,
+        ) else {
             panic!("the daemon's silence is a failure");
         };
         assert_eq!(failure.code, DAEMON_TIMEOUT);

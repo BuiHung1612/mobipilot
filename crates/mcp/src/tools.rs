@@ -159,7 +159,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "batch",
         action: "batch",
-        description: "Run several tools in order in one call, as `steps` of `{tool, ...that tool's arguments}`, and answer with each step's result and the screen's delta after the last; it stops at the first failure, and a step's `expect` or `expectGone` text that does not show is one. Use it for steps you can plan without reading the screen between them.",
+        description: "Run several tools in order in one call, as `steps` of `{tool, ...that tool's arguments}`, and answer with each step's result and the screen's delta after the last; it stops at the first failure, and a step's `expect` or `expectGone` text that does not show is one. Use it for steps you can plan without reading the screen between them. A final checkpoint can verify a named case and perform at most one declared recovery tap.",
         effect: Effect::Acts,
         parameters: batch_parameters,
         reply: None,
@@ -276,7 +276,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "link",
         action: "link",
-        description: "Open a URL, a deep link such as `myapp://orders` or an `https` link, in the target: an iOS Simulator's `Open in` alert is confirmed unless `noConfirm`, the screen settles, and the reply is the interactive listing with the app in front; `no_handler` when no app handles the URL or it changes nothing (`expectNoop: true` makes no change the success, a change `unexpected_change`).",
+        description: "Open a URL once, then settle and list the foreground screen. On iOS the Open in alert is confirmed unless noConfirm. Only a driver rejection for lack of a handler is no_handler. An accepted iOS URL with no observed change is link_unconfirmed: inspect or wait, do not resend. Use waitFor (e.g. id=orders-title) to require a visible destination even if already open, or expectNoop to require no change.",
         effect: Effect::Acts,
         parameters: schema::<wire::Link>,
         reply: Some(reply_schema::<wire::reply::Link>),
@@ -442,14 +442,47 @@ fn batch_parameters() -> Arc<JsonObject> {
                 "type": "array",
                 "minItems": 1,
                 "items": {
-                    "type": "object",
-                    "properties": {"tool": {"type": "string", "enum": names}},
-                    "required": ["tool"],
-                    "additionalProperties": true,
+                    "oneOf": [{
+                        "type": "object",
+                        "properties": {"tool": {"type": "string", "enum": names}},
+                        "required": ["tool"],
+                        "additionalProperties": true
+                    }, {
+                        "description": "Terminal checkpoint on the batch's explicit device/session. With trigger, all outcome markers must be absent before one trigger tap; recovery may tap one button after its needs_agent marker appears. Without trigger, observe existing state and never tap.",
+                        "type": "object",
+                        "required": ["tool", "app", "cases"],
+                        "properties": {
+                            "tool": {"const": "checkpoint"},
+                            "app": {"type":"string"},
+                            "trigger": {"type":"string", "description":"Exact #id of a reversible, local trigger button; never payment, order submission, or external authentication."},
+                            "cases": {
+                                "type":"array", "minItems":2, "maxItems":6,
+                                "items":{
+                                    "type":"object", "required":["name","selector","verdict"],
+                                    "properties":{
+                                        "name":{"type":"string"},
+                                        "selector":{"type":"string","description":"An exact #id of a visible positive marker in the expected app."},
+                                        "verdict":{"enum":["pass","fail","needs_agent"]}
+                                    },
+                                    "additionalProperties":false
+                                }
+                            },
+                            "recovery":{
+                                "type":"object", "required":["on","selector"],
+                                "properties":{
+                                    "on":{"type":"string","description":"Name of a needs_agent case."},
+                                    "selector":{"type":"string","description":"Exact #id of the single local recovery button."}
+                                },
+                                "additionalProperties":false
+                            },
+                            "timeout":{"type":"integer","minimum":1,"maximum":30000,"default":5000}
+                        },
+                        "additionalProperties": false
+                    }]
                 },
             },
             "bail": {
-                "description": "Stop at the first failing step; false runs the steps after it too.",
+                "description": "Stop at the first failing step. false continues ordinary failures, but a failed guard or unknown delivery always stops.",
                 "type": "boolean",
                 "default": true,
             },

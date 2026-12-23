@@ -403,8 +403,8 @@ pub trait AppControl: Send {
     /// Delivers `url` to the target, to `app` when one is named, as a deep
     /// link: the app that registered it opens, a launch or a screen of an
     /// app that runs. Fails with `no_handler` when the target says nothing
-    /// handles it; an iOS Simulator may say nothing at all, which `link`
-    /// reads from the screen. `deadline` is as for [`AppControl::launch`].
+    /// handles it. Acceptance with no visible effect is not evidence that a
+    /// handler is missing. `deadline` is as for [`AppControl::launch`].
     fn open_url(
         &mut self,
         url: &str,

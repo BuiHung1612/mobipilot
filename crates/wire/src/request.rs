@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::Checkpoint;
 use crate::param::{self, Param};
 
 /// How long `wait` with `settle` waits for quiet by default, in
@@ -115,6 +116,7 @@ pub enum Command {
     Clipboard(Clipboard),
     Location(Location),
     Click(Click),
+    Checkpoint(Checkpoint),
     Fill(Fill),
     #[serde(rename = "type")]
     Type(TypeText),
@@ -126,7 +128,7 @@ pub enum Command {
 
 impl Command {
     /// Every action's name, as a line's `action` gives it.
-    pub const ACTIONS: [&'static str; 27] = [
+    pub const ACTIONS: [&'static str; 28] = [
         "status",
         "devices",
         "device_release",
@@ -148,6 +150,7 @@ impl Command {
         "clipboard",
         "location",
         "click",
+        "checkpoint",
         "fill",
         "type",
         "press",
@@ -180,6 +183,7 @@ impl Command {
             Command::Clipboard(_) => "clipboard",
             Command::Location(_) => "location",
             Command::Click(_) => "click",
+            Command::Checkpoint(_) => "checkpoint",
             Command::Fill(_) => "fill",
             Command::Type(_) => "type",
             Command::Press(_) => "press",
@@ -376,6 +380,15 @@ pub struct Link {
     )]
     #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
     pub expect_noop: bool,
+    /// Require a visible destination selector, even if the app is already
+    /// on that screen. Does not re-deliver the URL. Mutually exclusive with expectNoop.
+    #[serde(
+        default,
+        deserialize_with = "param::text",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "schema", schemars(!skip_serializing_if))]
+    pub wait_for: Option<String>,
     /// Settle on tree changes alone, ignoring frames, as `wait --tree-only`
     /// does: for a screen whose animations keep the frames changing.
     #[serde(

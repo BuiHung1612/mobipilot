@@ -1592,95 +1592,35 @@ fn type_in_chunks(
     Ok(method)
 }
 
-/// How long `keyboard hide` waits for the keyboard to go after each way it
-/// tries.
-const HIDE_WAIT: Duration = Duration::from_millis(800);
-
-/// What `keyboard hide` tries on iOS once Escape has left the keyboard up,
-/// each time checking it went, and never Return, which could submit a form:
-/// a tap on empty space, which dismisses it where the screen's scroll view
-/// does, then a short drag down, which a sheet or a scroll view that
-/// dismisses on drag takes. Each attempt is added to `tried`; returns the
-/// last one when it hid the keyboard. Android's Back needs no other way.
-pub(in crate::handlers) fn hide_keyboard_otherwise(
-    target: &mut Attached,
-    tried: &mut Vec<String>,
-) -> Result<Option<String>, Failure> {
+/// Observe the keyboard after sending the platform's dismissal key. Some iOS
+/// keyboards finish their animation without an accessibility event. Poll them
+/// briefly, but never guess that a point on the underlying app is safe to tap
+/// or drag: actionable controls need not appear in the accessibility tree.
+pub(super) fn keyboard_hidden_after_key(target: &mut Attached) -> Result<bool, Failure> {
     if target.info.platform != Platform::Ios {
-        return Ok(None);
+        // Preserve the Android Back observation interval.
+        target
+            .mirror
+            .run_until(Instant::now() + Duration::from_millis(150))?;
+        target.mirror.reread_now()?;
+        return Ok(!keyboard_up(target)?);
     }
-    let area = {
-        let screen = screen(target)?;
-        target.mirror.uncovered(screen, None).area
-    };
-    let mut strokes = Vec::new();
-    if let Some(point) = neutral_point(target, area) {
-        strokes.push((
-            format!("a tap on empty space at {point}"),
-            Action::Tap {
-                target: Target::Point(point),
-                hold: None,
-            },
-        ));
-    }
-    // Whether a drag hides the keyboard depends on what lies under it (a
-    // sheet's content takes it, a field or a button does not), so it is
-    // tried at three heights.
-    for row in [0.55, 0.4, 0.7] {
-        let (from, to) = stroke(area, Direction::Down, 80.0);
-        let dy = area.top + area.height() * row - from.y;
-        let (from, to) = (Point::new(from.x, from.y + dy), Point::new(to.x, to.y + dy));
-        strokes.push((
-            format!("a short swipe down from {from}"),
-            Action::Swipe {
-                from,
-                to,
-                duration: Duration::from_millis(300),
-                release: Release::Moving,
-            },
-        ));
-    }
-    for (name, action) in strokes {
-        let outcome = target.mirror.act(&action)?;
-        tried.push(name.clone());
-        if !outcome.accepted {
-            continue;
-        }
-        // A sheet or a scroll view hides the keyboard as it settles, up to
-        // a second after the stroke.
-        let deadline = Instant::now() + HIDE_WAIT;
-        while Instant::now() < deadline {
-            target
-                .mirror
-                .run_until(Instant::now() + Duration::from_millis(100))?;
-            target.mirror.reread_now()?;
-            // The keyboard's window sends no change events and its going
-            // may change no frame the replica sees: read it again.
-            target.mirror.poll_every(READ_BACK_POLL)?;
-            target.catch_up()?;
-            if !keyboard_up(target)? {
-                return Ok(Some(name));
-            }
-        }
-    }
-    Ok(None)
-}
 
-/// A point of `area`, which lies above the keyboard, where a tap touches
-/// nothing a finger can act on: no element that is actionable or takes text
-/// lies under it, found on a grid below the status bar.
-fn neutral_point(target: &mut Attached, area: Rect) -> Option<Point> {
-    let (width, height) = (area.width(), area.height());
-    [0.45, 0.3, 0.6, 0.15, 0.75]
-        .into_iter()
-        .flat_map(|row| [0.5, 0.2, 0.8].map(|column| (column, row)))
-        .map(|(column, row)| Point::new(area.left + width * column, area.top + height * row))
-        .filter(|point| point.y >= area.top + 60.0)
-        .find(|&point| {
-            target.mirror.hit(point).is_none_or(|hit| {
-                !hit.actionable && !matches!(hit.role, Role::Textbox | Role::Searchbox)
-            })
-        })
+    let deadline = Instant::now() + Duration::from_millis(800);
+    loop {
+        target.mirror.reread_now()?;
+        target.mirror.poll_every(READ_BACK_POLL)?;
+        if !keyboard_up(target)? {
+            return Ok(true);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return Ok(false);
+        }
+        target
+            .mirror
+            .run_until((now + READ_BACK_POLL).min(deadline))?;
+    }
 }
 
 /// Why `type` did not read its text back, as its reply's `reason` says: no

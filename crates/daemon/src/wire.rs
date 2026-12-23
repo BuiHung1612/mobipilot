@@ -75,6 +75,8 @@ pub mod code {
     pub const CANCELLED: &str = mirror::code::CANCELLED;
     /// `link`: nothing on the target handles the URL.
     pub const NO_HANDLER: &str = "no_handler";
+    /// The OS accepted the URL; no effect or requested destination was observed.
+    pub const LINK_UNCONFIRMED: &str = "link_unconfirmed";
     /// `link --expect-noop`: the link changed the screen.
     pub const UNEXPECTED_CHANGE: &str = "unexpected_change";
     /// `ocr` on a daemon whose host has no OCR engine (only macOS has one).

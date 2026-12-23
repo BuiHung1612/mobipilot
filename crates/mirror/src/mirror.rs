@@ -429,6 +429,30 @@ impl Mirror {
         self.refresh()
     }
 
+    /// Ref generation for a checkpoint's lifetime. A resync invalidates the
+    /// prior observation even if a similarly named marker reappears.
+    pub fn checkpoint_generation(&self) -> u64 {
+        self.replica.generation
+    }
+
+    /// Forces a full tree read for a checkpoint witness before accepting
+    /// an outcome or authorizing its tap. Ordinary snapshots still read
+    /// from the replica; no forced reads are added to the poll loop.
+    pub fn checkpoint_refresh(&mut self) -> Result<(), MirrorError> {
+        self.pump()?;
+        if let Some(reason) = &self.replica.disconnected {
+            return Err(MirrorError::Disconnected(reason.clone()));
+        }
+        self.read(
+            &ReadRequest {
+                windows: None,
+                reason: ReadReason::Events,
+            },
+            self.now(),
+        )?;
+        self.pump()
+    }
+
     /// Whether the app says it is working ([`Replica::busy`]): a progress
     /// indicator, a `busy` control or a loading text on screen.
     pub fn busy(&self) -> bool {
@@ -1228,6 +1252,27 @@ impl Mirror {
     /// nothing from a read at its first frame, which would put the next read
     /// 200 ms after it.
     pub fn act(&mut self, action: &Action) -> Result<ActionOutcome, MirrorError> {
+        self.act_checked(action, None)
+            .map(|outcome| outcome.expect("an unguarded action has no revision to refuse"))
+    }
+
+    /// Inject only if resolving the target still leaves the verified tree revision.
+    /// A changed revision or expired guard never sends input or reselects a ref.
+    pub fn act_at_revision(
+        &mut self,
+        action: &Action,
+        revision: u64,
+        deadline: Instant,
+        app: &str,
+    ) -> Result<Option<ActionOutcome>, MirrorError> {
+        self.act_checked(action, Some((revision, deadline, app)))
+    }
+
+    fn act_checked(
+        &mut self,
+        action: &Action,
+        guard: Option<(u64, Instant, &str)>,
+    ) -> Result<Option<ActionOutcome>, MirrorError> {
         self.drain();
         if let Some(reason) = &self.replica.disconnected {
             return Err(MirrorError::Disconnected(reason.clone()));
@@ -1285,6 +1330,24 @@ impl Mirror {
                 )
             }
         };
+        if let Some((revision, deadline, app)) = guard {
+            let expected_app = self
+                .replica
+                .windows
+                .iter()
+                .find(|window| {
+                    window.kind == WindowType::APPLICATION && window.owner == Owner::Target
+                })
+                .and_then(|window| window.package.as_deref());
+            if self.revision() != revision
+                || self.now() >= deadline
+                || self.foreground() != Owner::Target
+                || expected_app != Some(app)
+                || self.front_modal().is_some()
+            {
+                return Ok(None);
+            }
+        }
         let ack = self.backend.input.perform(&input)?;
         let now = self.now();
         let stroke = match action {
@@ -1300,11 +1363,11 @@ impl Mirror {
             let frames = self.backend.frames.is_some();
             self.replica.note_edit(element, now, frames);
         }
-        Ok(ActionOutcome {
+        Ok(Some(ActionOutcome {
             accepted: ack.accepted,
             at,
             method: ack.method,
-        })
+        }))
     }
 
     /// Waits until neither the tree nor the frames have changed for the

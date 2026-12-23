@@ -9,18 +9,21 @@ pub mod batch;
 pub mod client;
 pub mod config;
 pub mod doctor;
+mod evidence;
 pub mod output;
 mod privacy;
+pub mod receipt;
 mod record;
 mod report;
 pub mod request;
 mod setup;
-mod trace;
+pub mod trace;
 mod wireless;
 
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use clap::Parser;
 use clap::error::ErrorKind;
@@ -28,6 +31,7 @@ use serde_json::Value;
 
 use crate::client::{Failure, Reply};
 use crate::code::{DOCTOR_FAILED, INVALID_CONFIG, UNKNOWN_COMMAND};
+use crate::receipt::{Observation, Receipt, Verification};
 
 /// The codes the CLI raises itself; the daemon's travel in its replies.
 pub mod code {
@@ -109,10 +113,14 @@ pub(crate) fn write(stream: &mut dyn Write, text: &str) {
 
 /// Prints `reply` and returns the exit status: 0 on success, 1 on failure.
 pub(crate) fn finish(json: bool, action: &str, reply: &Reply) -> i32 {
+    finish_receipt(json, action, reply, None)
+}
+
+fn finish_receipt(json: bool, action: &str, reply: &Reply, receipt: Option<Receipt>) -> i32 {
     if json {
         write(
             &mut std::io::stdout().lock(),
-            &format!("{}\n", output::json_line(reply)),
+            &format!("{}\n", output::json_line_with_receipt(reply, receipt)),
         );
     } else {
         let (out, err) = output::human(action, reply);
@@ -528,14 +536,45 @@ fn strictly(reply: Reply) -> Reply {
 /// status.
 pub fn run(args: Vec<OsString>) -> i32 {
     trace::start();
+    let started = Instant::now();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let terminal = trace::TerminalTrace::from_env(&cwd, trace::Source::Cli);
     let cli = match args::Cli::try_parse_from(&args) {
         Ok(cli) => cli,
-        Err(error) => return usage_error(&error, wants_json(&args)),
+        Err(error) => {
+            let exit = usage_error(&error, wants_json(&args));
+            if exit != 0
+                && let Some(trace) = &terminal
+            {
+                let code = if error.kind() == ErrorKind::InvalidSubcommand {
+                    UNKNOWN_COMMAND
+                } else {
+                    code::INVALID_ARGUMENT
+                };
+                trace.record_with_code(
+                    "invalid",
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    Some(code),
+                );
+            }
+            return exit;
+        }
     };
     let global = &cli.global;
     let config = match config::load(global.config.as_deref()) {
         Ok(config) => config,
         Err(message) => {
+            if let Some(trace) = &terminal {
+                trace.record_with_code(
+                    "invalid",
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    Some(INVALID_CONFIG),
+                );
+            }
             let failure = Failure::new(INVALID_CONFIG, message);
             return finish(global.json, "", &Reply::failed(failure));
         }
@@ -568,9 +607,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
             drivers: config.drivers,
         },
     };
-    let cwd = std::env::current_dir().unwrap_or_default();
     match &cli.command {
-        args::Command::Batch(batch) => return batch::run(batch, &settings, &cwd),
+        args::Command::Batch(batch) => {
+            return batch::run_with_trace(batch, &settings, &cwd, terminal.as_ref());
+        }
         args::Command::Help(help) => return help_topic(&help.topic, settings.json),
         args::Command::Doctor => return doctor_command(&settings),
         args::Command::Setup(setup) => return setup::run(setup),
@@ -601,6 +641,15 @@ pub fn run(args: Vec<OsString>) -> i32 {
             match snapshot.grep.as_deref().map(regex::Regex::new) {
                 Some(Err(error)) => {
                     let failure = Failure::new(code::INVALID_ARGUMENT, format!("--grep: {error}"));
+                    if let Some(trace) = &terminal {
+                        trace.record_with_code(
+                            "invalid",
+                            false,
+                            Receipt::NOT_DISPATCHED,
+                            started.elapsed(),
+                            Some(code::INVALID_ARGUMENT),
+                        );
+                    }
                     return finish(settings.json, "", &Reply::failed(failure));
                 }
                 Some(Ok(pattern)) => Some(pattern),
@@ -618,9 +667,28 @@ pub fn run(args: Vec<OsString>) -> i32 {
         args::Command::Snapshot(snapshot) if snapshot.since.is_some() => "snapshot_since".into(),
         _ => action,
     };
-    let mut reply = follow_up(&cli.command, &action, reply, &settings, true);
+    let (mut reply, receipt) = follow_up(&cli.command, &action, reply, &settings, true);
     record::step(&cli.command, probe, &mut reply, &settings, &cwd);
-    finish(settings.json, &action, &reply)
+    if let Some(trace) = &terminal {
+        let name = if action.is_empty() {
+            "invalid"
+        } else {
+            &action
+        };
+        trace.record_with_code(
+            name,
+            reply.success,
+            receipt,
+            started.elapsed(),
+            reply.code.as_deref(),
+        );
+    }
+    finish_receipt(
+        settings.json,
+        &action,
+        &reply,
+        Receipt::applies_to(&action).then_some(receipt),
+    )
 }
 
 /// A snapshot's listing cut to the lines that match `pattern` and to
@@ -702,21 +770,20 @@ fn secret_of(command: &args::Command) -> Option<&str> {
     }
 }
 
-/// What follows a command that went in: its `--expect` checks, then, with
-/// `delta`, the screen's delta after an action and the listing a wait for an
-/// element brings; a secret text taken out of all of it.
+/// A terminal reply and its input receipt, even when verification replaced
+/// the original action reply. Secret text never reaches output or a trace.
 pub(crate) fn follow_up(
     command: &args::Command,
     action: &str,
     reply: Reply,
     settings: &Settings,
     delta: bool,
-) -> Reply {
-    let mut followed = followed(command, action, reply, settings, delta);
+) -> (Reply, Receipt) {
+    let (mut followed, receipt) = followed(command, action, reply, settings, delta);
     if let Some(secret) = secret_of(command) {
         redact(&mut followed, secret);
     }
-    followed
+    (followed, receipt)
 }
 
 fn followed(
@@ -725,96 +792,182 @@ fn followed(
     reply: Reply,
     settings: &Settings,
     delta: bool,
-) -> Reply {
-    if !reply.success {
-        return reply;
-    }
-    if let Some(failed) = unmet_expectation(command, action, settings) {
-        return failed;
-    }
-    if !delta {
-        return reply;
-    }
+) -> (Reply, Receipt) {
+    let receipt_action = if matches!(
+        command,
+        args::Command::Keyboard(args::KeyboardArgs {
+            action: args::KeyboardAction::Show { .. },
+        })
+    ) {
+        "keyboard_show"
+    } else {
+        action
+    };
+    let mut receipt = Receipt::from_reply(receipt_action, &reply);
+    let expected = expectation(command);
     match command {
-        args::Command::Wait(wait) if !wait.after.no_delta && waits_on(wait) => {
-            with_listing(reply, settings)
+        args::Command::Link(link)
+            if reply.success
+                && ((link.wait_for.is_some() && reply.data["linked"].is_string())
+                    || (link.expect_noop && reply.data["noop"] == true)) =>
+        {
+            receipt.verification = Verification::Confirmed;
         }
-        _ => match after(command) {
-            Some(after) if !after.no_delta => with_delta(reply, settings),
-            _ => reply,
-        },
+        args::Command::Open(open) if open.wait && reply.success => {
+            receipt.verification = if reply.data["firstTreeMs"].is_number() {
+                Verification::Confirmed
+            } else {
+                Verification::Unverified
+            };
+        }
+        args::Command::Click(click) => {
+            if (click.wait_response.is_some() && !reply.data["responseMs"].is_number())
+                || (click.expect_transient.is_some() && reply.data["transientVerified"] != true)
+            {
+                receipt.add_verification(Verification::Unverified);
+            }
+        }
+        _ => {}
+    }
+    if !reply.success {
+        if expected.is_some() {
+            receipt.add_verification(Verification::Unverified);
+        }
+        return (reply, receipt);
+    }
+    if let Some((text, gone)) = expected {
+        let (verdict, failure) = check_expectation(text, gone, action, settings);
+        receipt.add_verification(verdict);
+        if let Some((reply, observation)) = failure {
+            receipt.observation = observation;
+            return (reply, receipt);
+        }
+    }
+    let observed = match command {
+        args::Command::Wait(wait) => !wait.after.no_delta && waits_on(wait),
+        _ => after(command).is_some_and(|flags| !flags.no_delta),
+    };
+    if !delta || !observed {
+        return (reply, receipt);
+    }
+    let reply = if matches!(command, args::Command::Wait(_)) {
+        with_listing(reply, settings)
+    } else {
+        with_delta(reply, settings)
+    };
+    receipt.observation = if Receipt::has_snapshot(&reply) {
+        Observation::Available
+    } else {
+        Observation::Unavailable
+    };
+    (reply, receipt)
+}
+
+/// The condition the caller explicitly wants verified after an action.
+fn expectation(command: &args::Command) -> Option<(&str, bool)> {
+    let flags = match command {
+        args::Command::Wait(wait) => &wait.after,
+        _ => after(command)?,
+    };
+    match (&flags.expect, &flags.expect_gone) {
+        (Some(text), _) => Some((text, false)),
+        (None, Some(text)) => Some((text, true)),
+        _ => None,
     }
 }
 
 /// How long `--expect` waits when no timeout is set, in ms.
 const EXPECT_MS: u64 = 3000;
 
-/// The failure of an action whose `--expect` text did not show, or whose
-/// `--expect-gone` text still does, within the timeout after the action (the
-/// wait polls, and a settle first would cost 3 s on a screen that never
-/// rests), with the screen as it is; `None` when it was as expected or nothing was asked.
-fn unmet_expectation(command: &args::Command, action: &str, settings: &Settings) -> Option<Reply> {
-    let flags = match command {
-        args::Command::Click(a) => &a.after,
-        args::Command::Fill(a) => &a.after,
-        args::Command::Type(a) => &a.after,
-        args::Command::Press(a) => &a.after,
-        args::Command::Swipe(a) => &a.after,
-        args::Command::Scroll(a) => &a.after,
-        args::Command::Wait(a) => &a.after,
-        _ => return None,
-    };
-    let (text, gone) = match (&flags.expect, &flags.expect_gone) {
-        (Some(text), _) => (text, false),
-        (None, Some(text)) => (text, true),
-        _ => return None,
-    };
+/// The postcondition's verdict and, on failure, the reply and whether a
+/// separate listing could be read. A diagnostic is never grounds for a pass.
+fn check_expectation(
+    text: &str,
+    gone: bool,
+    action: &str,
+    settings: &Settings,
+) -> (Verification, Option<(Reply, Observation)>) {
     let timeout = settings.default_timeout.unwrap_or(EXPECT_MS);
+    let state = if gone { "hidden" } else { "visible" };
     let waited = ask(
         settings,
         wire::Command::Wait(wire::Wait {
-            text: Some(text.clone()),
-            state: if gone { "hidden" } else { "visible" }.to_owned(),
+            text: Some(text.to_owned()),
+            state: state.to_owned(),
             timeout: Some(timeout).into(),
             ..wire::Wait::default()
         }),
     );
-    if waited.is_some_and(|r| r.success) {
-        return None;
-    }
-    let mut screen = ask(
-        settings,
-        wire::Command::Snapshot(wire::Snapshot {
-            interactive: true,
-            ..wire::Snapshot::default()
-        }),
-    )
-    .filter(|r| r.success)?;
-    trim_listing(&mut screen, None, Some(WAIT_LISTING_LINES));
-    let says = if gone {
-        format!("{text:?} still shows")
-    } else {
-        format!("{text:?} did not show")
+    let verdict = Receipt::wait_result(waited.as_ref());
+    let says = match verdict {
+        Verification::Confirmed => return (verdict, None),
+        Verification::Unmet => {
+            let observation = if gone { "still shows" } else { "did not show" };
+            format!("{text:?} {observation} within {timeout} ms of the action")
+        }
+        _ => {
+            let reason = waited
+                .as_ref()
+                .and_then(|r| r.code.as_deref())
+                .unwrap_or("no usable wait reply");
+            format!("could not verify that {text:?} was {state} ({reason})")
+        }
     };
-    Some(Reply::failed(Failure::new(
-        code::EXPECTATION_FAILED,
-        format!(
-            "after {action}, {says} within {timeout} ms of the action; the screen shows:\n{}",
+    let diagnostic = waited
+        .filter(|wait| {
+            wait.code.as_deref() == Some("wait_timeout") && wait.data["snapshot"].is_string()
+        })
+        .or_else(|| {
+            let request = follow_up_request(
+                settings,
+                wire::Command::Snapshot(wire::Snapshot {
+                    interactive: true,
+                    ..wire::Snapshot::default()
+                }),
+            );
+            client::observe_once(
+                &settings.endpoint,
+                &request::line(&request),
+                client::Data::Whole,
+                Duration::from_millis(500),
+            )
+            .filter(|r| r.success)
+        })
+        .and_then(|mut screen| {
+            trim_listing(&mut screen, None, Some(WAIT_LISTING_LINES));
             screen.data["snapshot"]
                 .as_str()
-                .unwrap_or_default()
-                .trim_end()
+                .map(|listing| format!("the screen shows:\n{}", listing.trim_end()))
+        });
+    let observation = if diagnostic.is_some() {
+        Observation::Available
+    } else {
+        Observation::Unavailable
+    };
+    let reply = Reply::failed(Failure::new(
+        code::EXPECTATION_FAILED,
+        format!(
+            "after {action}, {says}; {}",
+            diagnostic
+                .as_deref()
+                .unwrap_or("screen snapshot unavailable")
         ),
-    )))
+    ));
+    (verdict, Some((reply, observation)))
+}
+
+fn follow_up_request(settings: &Settings, command: wire::Command) -> wire::Request {
+    let mut request = request::bare(command, &settings.session, client::request_id());
+    request.platform = settings.platform.as_ref().map(|p| p.to_ascii_lowercase());
+    request.device = settings.device.clone();
+    request.default_timeout = settings.default_timeout.into();
+    request
 }
 
 /// `command` asked of the daemon for the session's target; `None` when it
 /// could not be had.
 fn ask(settings: &Settings, command: wire::Command) -> Option<Reply> {
-    let mut request = request::bare(command, &settings.session, client::request_id());
-    request.platform = settings.platform.as_ref().map(|p| p.to_ascii_lowercase());
-    request.device = settings.device.clone();
-    request.default_timeout = settings.default_timeout.into();
+    let request = follow_up_request(settings, command);
     client::call(&settings.endpoint, &request::line(&request)).ok()
 }
 
@@ -845,7 +998,7 @@ fn with_listing(mut reply: Reply, settings: &Settings) -> Reply {
             ..wire::Snapshot::default()
         }),
     )
-    .filter(|r| r.success) else {
+    .filter(|r| r.success && r.data["snapshot"].is_string()) else {
         return reply;
     };
     trim_listing(&mut listing, None, Some(WAIT_LISTING_LINES));
@@ -873,7 +1026,7 @@ fn with_delta(mut reply: Reply, settings: &Settings) -> Reply {
         delta: true,
         ..wire::Snapshot::default()
     });
-    let Some(delta) = ask(settings, delta).filter(|r| r.success) else {
+    let Some(delta) = ask(settings, delta).filter(|r| r.success && Receipt::has_snapshot(r)) else {
         return reply;
     };
     if let Value::Object(data) = &mut reply.data {
