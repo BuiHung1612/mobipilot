@@ -820,12 +820,12 @@ fn followed(
                 Verification::Unverified
             };
         }
-        args::Command::Click(click) => {
+        args::Command::Click(click)
             if (click.wait_response.is_some() && !reply.data["responseMs"].is_number())
-                || (click.expect_transient.is_some() && reply.data["transientVerified"] != true)
-            {
-                receipt.add_verification(Verification::Unverified);
-            }
+                || (click.expect_transient.is_some()
+                    && reply.data["transientVerified"] != true) =>
+        {
+            receipt.add_verification(Verification::Unverified);
         }
         _ => {}
     }

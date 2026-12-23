@@ -91,8 +91,8 @@ impl Checkpoint {
         }) {
             return Err("checkpoint trigger needs an exact #id distinct from the case markers");
         }
-        if let Some(recovery) = &self.recovery {
-            if self.trigger.is_none()
+        if let Some(recovery) = &self.recovery
+            && (self.trigger.is_none()
                 || checkpoint_identifier(&recovery.selector).is_none()
                 || self.trigger.as_deref() == Some(recovery.selector.as_str())
                 || self
@@ -105,12 +105,11 @@ impl Checkpoint {
                 || !self
                     .cases
                     .iter()
-                    .any(|case| case.verdict == CheckpointVerdict::Pass)
-            {
-                return Err(
-                    "recovery needs a trigger, a distinct exact #id, a needs_agent case, and a terminal pass case",
-                );
-            }
+                    .any(|case| case.verdict == CheckpointVerdict::Pass))
+        {
+            return Err(
+                "recovery needs a trigger, a distinct exact #id, a needs_agent case, and a terminal pass case",
+            );
         }
         Ok(())
     }
