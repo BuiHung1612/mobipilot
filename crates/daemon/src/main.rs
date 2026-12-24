@@ -8,9 +8,6 @@ mobipilot-daemon: the host daemon behind the mobipilot CLI
 
 Usage: mobipilot-daemon [--socket-dir <dir>] [--idle-timeout <time>] [--drivers <names>]
                            [--emulator-controller <auto|off>]
-                           [--fake <targets>] [--fake-latency <time>] [--fake-frame-delay <time>]
-                           [--fake-splash <time>] [--fake-activation <time>] [--fake-stop <time>]
-                           [--fake-fling] [--fake-typing <mode>]
 
 Options:
   --socket-dir <dir>      Where the socket and sidecar files live
@@ -22,14 +19,21 @@ Options:
   --drivers <names>       Device drivers to register: simulator and ios
                           (physical iPhones), both macOS only, android, or
                           none (or MOBIPILOT_DRIVERS; default simulator
-                          and android where the host runs them, none with
-                          --fake; ios only when named)
+                          and android where the host runs them; ios only when named)
   --emulator-controller <auto|off>
                           Whether taps, swipes and frames on Android
                           emulators go through the emulator's gRPC
                           controller when it answers (auto), or through the
                           agent, as on a device (off)
                           (or MOBIPILOT_EMULATOR_CONTROLLER; default auto)
+  -h, --help              Print this help
+  -V, --version           Print the version
+
+The mobipilot CLI starts this daemon on its first command.";
+
+#[cfg(feature = "fake-driver")]
+const FIXTURE_HELP: &str = "
+Fixture options (explicit test build; fake targets replace the default device drivers):
   --fake <targets>        Serve fake targets, such as android,ios:FAKE-IOS-1
                           (or MOBIPILOT_FAKE_TARGETS)
   --fake-latency <time>   Show every change on fake targets this long after
@@ -59,16 +63,14 @@ Options:
                           reorder, typed so from the fourth key on each
                           lands before the last character; max:<n>, whole
                           and cut to n characters
-                          (or MOBIPILOT_FAKE_TYPING; default whole)
-  -h, --help              Print this help
-  -V, --version           Print the version
-
-The mobipilot CLI starts this daemon on its first command.";
+                          (or MOBIPILOT_FAKE_TYPING; default whole)";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("{HELP}");
+        #[cfg(feature = "fake-driver")]
+        println!("{FIXTURE_HELP}");
         return ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {

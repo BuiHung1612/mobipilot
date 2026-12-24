@@ -8,10 +8,11 @@
 //! their own, and commands for different targets run concurrently on
 //! per-target worker threads. Targets come from [`driver::Driver`]s: the
 //! Simulator and Android drivers register in [`driver::registered`], and
-//! the fake driver in [`fake`] serves every test that needs no device.
+//! the optional `fake-driver` feature serves scripted devices in tests.
 
 mod devices;
 pub mod driver;
+#[cfg(any(test, feature = "fake-driver"))]
 pub mod fake;
 mod handlers;
 mod imgdiff;

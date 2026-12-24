@@ -89,7 +89,9 @@ pub(crate) const INPUT_VAR: &str = "MOBIPILOT_IOS_INPUT";
 /// root.
 pub(crate) const RUNNER_BUNDLE: &str = "agent-ios/dist/MobipilotRunner-Runner.app";
 
-pub(crate) use super::{CAPTURE_INTERVAL, CAPTURES_A_SECOND};
+use super::CAPTURE_INTERVAL;
+#[cfg(any(test, feature = "fake-driver"))]
+pub(crate) use super::CAPTURES_A_SECOND;
 
 /// The tree backend's name in snapshots' verdicts.
 const BACKEND: &str = "ios-runner";

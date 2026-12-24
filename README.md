@@ -11,14 +11,15 @@ A daemon keeps a live mirror of each attached screen (windows, accessibility tre
 
 ## Fork notice
 
-Mobipilot is a renamed fork of [gesposito/mobile-agent](https://github.com/gesposito/mobile-agent). All of the design and the code are the original author's work; thank you for building it and releasing it under the MIT License. This fork renames it, to avoid a clash with the original, adds a CI build that publishes ready-made binaries, so that a machine installs them instead of compiling Rust, and the changes below. The fork follows its own course and takes nothing further from the original; its release flow is `.github/workflows/release.yml`.
+Mobipilot is a renamed fork of [gesposito/mobile-agent](https://github.com/gesposito/mobile-agent). All of the design and the code are the original author's work; thank you for building it and releasing it under the MIT License. This fork renames it, to avoid a clash with the original, adds a CI build that publishes ready-made binaries, so that a machine installs them instead of compiling Rust, and the changes below. The fork maintains its own rollout and selectively ports applicable upstream updates; its release flow is `.github/workflows/release.yml`.
 
 ### Changes from the original
 
-Each is in the git history under its own commit; the measurements are in `docs/reference.md` and `CHANGELOG.md`.
+Each change is recorded in the git history and [CHANGELOG.md](CHANGELOG.md). For measured results, see [Benchmarks](#benchmarks).
 
-- **Fewer agent turns.** The MCP server has a `batch` tool (steps run in order in one call, stopping at the first failure, ending with the screen's delta) and `expect`, `expectGone` and `snapshot` on its action tools, so a plannable sequence is one call. On an Android phone, a scripted five-step task took 10 calls one by one (act, then snapshot) and 1 as a batch; no agent run has been timed. An action's delta is read at its first effect, without a settle, so a screen that never rests no longer costs 3 s per action; `--expect` waits for its text without settling first.
-- **Frame streams.** Android devices get a change signal from scrcpy's server, and an iPhone from the macOS camera stack when the Camera permission is given, so a click reports `first frame change` 30 to 150 ms before its first tree delta. `docs/reference.md` says, with the numbers, when to leave frames on or turn them off.
+- **Fewer agent turns.** The MCP server has a `batch` tool that runs planned steps in order, stops at the first failure and returns the screen's delta in the same call. Action tools also take `expect`, `expectGone` and `snapshot` so an agent can verify an action and get the screen without another tool call.
+- **Bounded batch checkpoints and failure diagnostics.** An opt-in [MCP checkpoint](docs/reference.md#batch-checkpoints-mcp) can distinguish named outcomes and take one declared recovery tap without another model turn. CLI batches can save [local failure evidence](docs/reference.md#local-batch-failure-evidence), and failed element actions can offer an [inspect-only selector repair](docs/reference.md#selector-repair).
+- **Frame streams.** Android can use scrcpy and supported iPhones can use macOS camera capture. A frame change can signal motion before the accessibility tree updates, but it does not verify the result. See [frame measurements and limits](docs/reference.md#frames-on-or-off).
 - **Android fixes.** The screen's size is read from the default display, not scrcpy's capture display (wrong screenshot scale and scroll strokes before), and scrcpy's frames never extend a settle's quiet window.
 - **Acting more reliably.** Refs are re-verified before a click or fill; `ambiguous_match` names the click that picks each candidate; a stale ref says what removed it; `type --verify-each` retries a dropped key; `fill` focuses the requested field with the keyboard open; `fill` reads the field at once after the keys.
 - **More ways to select and tap.** `nth=` and `text=Name#2` pick the nth match; `role=` combines with text; `tap --pixels` and `tap --points` tell screenshot pixels from device points; deep-link URLs have their spaces encoded.
@@ -28,6 +29,35 @@ Each is in the git history under its own commit; the measurements are in `docs/r
 - **Batch files and timing.** `batch --file` reads argv arrays or command strings; `--ms` and `sleep` work inside a batch; `type --delay` paces keys; `--record FILE` writes the actions that succeeded as a batch file with stable selectors and `${VAR}` placeholders for any text not shown to be plain (`--record-as`), and `batch --file` replays it (Reference).
 - **iPhone and Simulator.** `get page` reads Safari's page text on a Simulator through the Web Inspector; the camera path for iPhone frames allows screen-capture devices before the first AVFoundation use (it listed no phone without that).
 - **Install and agent docs.** A Homebrew tap (`brew install mobipilot`) updated by each release, and `AGENTS.md` for agents: new-machine install, parallel runs, when to batch, and when to turn frames on or off.
+- **Release candidate.** CLI and MCP action receipts distinguish dispatch, postcondition verification, and available screen evidence. `link --wait-for` (`waitFor` over MCP) checks the destination without resending the URL. On iOS, `keyboard hide` sends Escape instead of falling back to a tap or swipe, and reports if the keyboard stays visible. The [opt-in terminal trace](docs/reference.md#terminal-action-trace) records action outcomes and timings without screen text or input values.
+
+## Benchmarks
+
+### Wireless Android: CLI call pattern (2026-12-23)
+
+Ten interleaved pairs on the same candidate build over wireless ADB. The app and daemon were warm. Wall time includes the CLI, UI response, and guard checks, but excludes cold startup and model time.
+
+| Call pattern | CLI invocations | Median flow wall time |
+|---|---:|---:|
+| Separate commands | 3 | 578.53 ms |
+| One batch | 1 | 522.47 ms |
+
+Batching saved two invocations and 56.06 ms (9.7%) in this pilot. This compares how the same build is driven, not two releases.
+
+### Candidate vs. 0.1.0-alpha.11 (2026-12-23)
+
+Twelve paired runs on the same Redmi K70 Pro over wireless ADB, alternating build order after warm-up. Both builds ran one CLI batch through a local search error and Retry, ending at `Found: Sample Rose`. No live backend or model was used.
+
+| Build | Verified | Median flow wall time |
+|---|---:|---:|
+| Homebrew 0.1.0-alpha.11 | 12/12 | 509.704 ms |
+| Candidate (`041569d` plus local changes) | 12/12 | 497.616 ms |
+
+The candidate was faster in 8 of 12 pairs. The median paired difference (candidate minus alpha.11) was −11.605 ms; individual differences ranged from −52.648 to +113.381 ms. This small, mixed pilot does not establish a release-wide speedup.
+
+### Historical comparisons
+
+The [original upstream benchmarks](docs/reference.md#measured) retain their original commits, fixtures, tool versions and failed checks. They are not measurements of this candidate or alpha.11.
 
 ## Install (prebuilt, no Rust needed)
 
@@ -84,7 +114,16 @@ An iPhone can only be read by an XCTest runner app running on the phone, and iOS
 3. Installed with Homebrew (no clone beside the binary)? Point the daemon at the bundle you just built: `export MOBIPILOT_IOS_RUNNER_APP=<clone>/agent-ios/dist/MobipilotRunner-Runner.app`.
 4. `mobipilot doctor` (read-only) reports `ios-signing`, `ios-runner` and `ios-devices`. The first `mobipilot --device <udid> snapshot -i` then **installs the runner on the phone** (`dev.mobipilot.runner`) and starts it.
 
-A free personal Apple ID has no profile for the runner until Xcode makes one, and Apple limits free profiles to 7 days (Apple's rule, not measured here); a paid team's profile lasts about a year. Wi-Fi works after a one-time cable setup, and a phone that sleeps leaves the list until it is unlocked. All of it, with the error codes and fixes, is in `docs/ios-setup.md`.
+A free personal Apple ID has no profile for the runner until Xcode makes one, and Apple limits free profiles to 7 days (Apple's rule, not measured here); a paid team's profile lasts about a year. See [physical iPhone setup](docs/ios-setup.md) for signing and runner errors.
+
+#### Physical iPhone over Wi-Fi
+
+1. Connect the unlocked iPhone by cable and open **Finder > iPhone > General**. Enable **Show this iPhone when on Wi-Fi** and apply the change. Keep the Mac and iPhone on the same network.
+2. Unplug the cable, keep the iPhone awake, and run `mobipilot --platform ios devices`. Check that the iPhone is `ready` and that its transport is `wifi`, not `usb`.
+
+**Xcode sees the iPhone but Finder and Mobipilot lose it after unplugging:** Xcode's CoreDevice connection can be available even when the device service used by Mobipilot (`usbmuxd`) does not list a network entry. Reconnect the cable, turn **Show this iPhone when on Wi-Fi** off and apply, then turn it back on and apply again. Unplug and confirm the iPhone stays visible in Finder before retrying Mobipilot. This recovered discovery on the tested device even though the option had already appeared enabled; no re-pair or Mobipilot code change was needed.
+
+**Smoke-tested on 2026-12-23:** the local release candidate passed on one iPhone SE (2nd generation), iOS 18.5, with Xcode 27.3 and MobipilotRunner 0.3.1, over both USB and Wi-Fi with the cable unplugged. On a signed offline test app, Mobipilot confirmed the app was in front, proved a failed batch guard stopped after exactly one tap, and distinguished a confirmed deep link from an accepted URL whose destination was not observed (`link_unconfirmed`). The Wi-Fi run had no runner restarts. Sleep/wake recovery, network changes, and other iPhone models or iOS versions were not verified in this run.
 
 ## Cutting a release
 

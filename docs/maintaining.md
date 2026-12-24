@@ -73,7 +73,7 @@ This fork publishes nothing to crates.io or npm (future work, with the upstream'
 Build the CLI, daemon and harness together, then run from the checkout:
 
 ```sh
-cargo build -p mobipilot -p mobipilot-daemon -p mobipilot-bench -j2
+cargo build -p mobipilot -p mobipilot-daemon -p mobipilot-bench --features mobipilot-daemon/fake-driver -j2
 target/debug/mobipilot-bench --output target/bench/c2.json
 target/debug/mobipilot-bench --compare crates/bench/baseline.json
 # Override the default 25 percent maximum increase:

@@ -5,7 +5,7 @@ windows, accessibility tree and latest frame, kept current from what the
 target's driver reports, so that snapshots, waits, settle and diffs are
 answered from host state instead of a device round trip and an idle wait.
 The crate holds no device code: drivers implement the traits in
-`src/backend.rs`, and `src/testing.rs` provides a scripted fake target that
+`src/backend.rs`. The optional `test-support` feature (`src/testing.rs`) provides a scripted fake target that
 the tests, and later the daemon's tests, drive with a fake clock.
 
 ## Layout
@@ -44,7 +44,7 @@ benches/        microbenchmarks of pump, snapshot, visibility, scroll_viewport, 
                 and grid-rn on the fake target (design D14 of the microbenchmarks change), each
                 printing beside criterion's timing the allocations and bytes of a call, which
                 three verified calls must agree on; run them with
-                `cargo bench -p mobipilot-mirror -- --noplot [filter]` (the library sets bench = false, so
+                `cargo bench -p mobipilot-mirror --features benchmarks -- --noplot [filter]` (the library sets bench = false, so
                 its built-in bench harness never sees criterion's options), or with every suite
                 against the committed baseline through `just micro` (reports/micro/README.md)
 tests/          one file per task: replica, refs, interactive, settle, waits, diff, resync, frames,

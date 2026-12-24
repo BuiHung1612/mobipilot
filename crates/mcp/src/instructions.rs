@@ -45,6 +45,7 @@ const TABLE: &str = "The guide below is the mobipilot CLI's; through this server
   open com.example.app --wait      open {app: \"com.example.app\", wait: true}; fail unless foreground within timeout
   device release --stale           device_release {stale: true}; release claims idle for 5 minutes, never in-flight commands
   link myapp://orders            link {url: \"myapp://orders\"}; --app is {app: \"ID\"}, --no-confirm is {noConfirm: true}, --expect-noop is {expectNoop: true}, --tree-only is {treeOnly: true}
+  link myapp://orders --wait-for '#orders-title'   link {url: \"myapp://orders\", waitFor: \"#orders-title\"}; after link_unconfirmed inspect or wait, do not resend
   close | close --keep             close | close {keep: true}
   wait --change [--frames]         wait {change: true}, with {frames: true} for --frames
   wait --settle                    wait {settle: true}

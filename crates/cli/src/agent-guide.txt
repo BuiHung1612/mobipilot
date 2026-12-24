@@ -51,7 +51,7 @@ Acting
   swipe up | swipe X1 Y1 X2 Y2   move the finger
   open com.example.app        launch an app, leave it in front, else not_in_front;
                               close stops it, frees the target; --wait: newer than alpha.4
-  link myapp://orders       deep link (iPhone too): settle, list; --no-confirm, --expect-noop, no_handler
+  link myapp://orders       deep link (iPhone too); --wait-for '#orders-title' confirms the destination; link_unconfirmed means inspect/wait, do not resend
   A tap goes to the part of an element you can see, and warns when that is not
   most of it. Its reply names what it hit, hit button "Sign in", hit text
   "Address" (no ref) without a ref, the labeled one under a view with no label,

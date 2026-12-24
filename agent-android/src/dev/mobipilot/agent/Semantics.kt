@@ -107,14 +107,24 @@ object Semantics {
      * `display` the display's width and height.
      */
     fun modal(w: AccessibilityWindowInfo, all: List<AccessibilityWindowInfo>, display: IntArray?, rect: Rect): Boolean {
-        if (display == null || w.isInPictureInPictureMode) return false
-        val type = w.type
-        if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
-        w.getBoundsInScreen(rect)
-        val spansWidth = rect.left <= 0 && rect.right >= display[0]
-        val spansHeight = rect.top <= 0 && rect.bottom >= display[1]
-        if (spansWidth || spansHeight) return false
-        return all.none { it.layer < w.layer && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        if (display == null) return false
+        val type = when (w.type) {
+            AccessibilityWindowInfo.TYPE_APPLICATION -> WindowType.APPLICATION
+            AccessibilityWindowInfo.TYPE_SYSTEM -> WindowType.SYSTEM
+            else -> return false
+        }
+        return WindowModal.isModal(
+            type,
+            w.isInPictureInPictureMode,
+            display[0],
+            display[1],
+            bounds = {
+                w.getBoundsInScreen(rect)
+                Bounds(rect.left, rect.top, rect.right, rect.bottom)
+            },
+            activeAndFocused = { w.isActive && w.isFocused },
+            hasLowerApplication = { all.any { it.layer < w.layer && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } },
+        )
     }
 
     /**

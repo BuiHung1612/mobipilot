@@ -1,3 +1,4 @@
+//! These repo contracts belong to core CI, independent of building the benchmark harness.
 //! Task 3.2 of `ci-benchmarks`: the benchmarks run in CI only on a schedule
 //! or a manual dispatch, never on a push or a pull request (design D1), with
 //! the dispatch's inputs, one job per suite and runner kind, the harness
@@ -513,12 +514,13 @@ fn a_change_to_documentation_alone_skips_the_heavy_ci_jobs_and_keeps_their_check
         "BEFORE: ${{ github.event.before }}",
         "scripts/ci-changes.sh \"$base\" HEAD artifacts",
         "scripts/ci-changes.sh \"$base\" HEAD apple",
+        "scripts/ci-changes.sh \"$base\" HEAD devtools",
         "scripts/ci-changes.sh \"$base\" HEAD linux",
         "scripts/ci-changes.sh \"$base\" HEAD macos",
         // A push to main checks both platforms; a pull request, those its paths touch.
         "if [ \"$EVENT\" = push ]; then linux=linux=true; macos=macos=true; fi",
         // The fallback, where the diff cannot be had, checks everything.
-        "printf 'code=true\\nartifacts=true\\napple=true\\nlinux=true\\nmacos=true\\n' >> \"$GITHUB_OUTPUT\"",
+        "printf 'code=true\\ndevtools=true\\nartifacts=true\\napple=true\\nlinux=true\\nmacos=true\\n' >> \"$GITHUB_OUTPUT\"",
     ] {
         assert!(classify.contains(wanted), "{wanted} in {classify}");
     }

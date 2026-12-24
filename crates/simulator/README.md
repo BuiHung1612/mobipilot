@@ -77,7 +77,7 @@ benches/
   frames.rs        the frame pipeline's microbenchmarks (design D14)
 ```
 
-`cargo bench -p mobipilot-simulator -- --noplot [filter]` runs the benchmarks, which
+`cargo bench -p mobipilot-simulator --features benchmarks -- --noplot [filter]` runs the benchmarks, which
 need no Simulator. The library sets `bench = false`, so its test harness
 never sees criterion's flags. `just micro` runs them with the other suites
 against `reports/micro/baseline.json` (design D14 to D16 of the

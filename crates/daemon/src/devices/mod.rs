@@ -36,6 +36,7 @@ mod tree;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+#[cfg(any(feature = "ios", feature = "fake-driver", test))]
 use std::time::Duration;
 
 use crate::driver::{Driver, EmulatorController, Platform};
@@ -45,9 +46,11 @@ use crate::driver::{Driver, EmulatorController, Platform};
 /// generation) with iOS 26.6.2 in task 3.5, 19.4 at most from four pollers
 /// in spike S11 (design D23). Here, not in the iPhone driver's module,
 /// because fake iPhones pace their frames the same way in every build.
+#[cfg(any(feature = "ios", feature = "fake-driver", test))]
 pub(crate) const CAPTURES_A_SECOND: u32 = 19;
 
 /// The time between two of those captures: 52.6 ms.
+#[cfg(any(feature = "ios", feature = "fake-driver", test))]
 pub(crate) const CAPTURE_INTERVAL: Duration =
     Duration::from_nanos(1_000_000_000 / CAPTURES_A_SECOND as u64);
 

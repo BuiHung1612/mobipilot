@@ -99,6 +99,8 @@ pub(crate) struct Registry {
     workers: HashMap<String, Worker>,
     /// Target id to the session holding it.
     claims: HashMap<String, String>,
+    /// Live batch leases; released/stolen claims invalidate even if reclaimed by the same name.
+    claim_watches: HashMap<String, Arc<()>>,
     /// Requests queueing in `device acquire`, first come first.
     waiters: VecDeque<(u64, Selection)>,
     next_ticket: u64,
@@ -119,6 +121,7 @@ impl Registry {
             failures: Vec::new(),
             workers: HashMap::new(),
             claims: HashMap::new(),
+            claim_watches: HashMap::new(),
             waiters: VecDeque::new(),
             next_ticket: 0,
             leases: HashMap::new(),
@@ -344,6 +347,9 @@ impl Registry {
             }
         });
         if !lapsed.is_empty() {
+            for target in &lapsed {
+                self.claim_watches.remove(target);
+            }
             self.dispose_unclaimed_leases();
         }
         lapsed
@@ -376,6 +382,9 @@ impl Registry {
             )
             .with_data(json!({"holder": holder, "target": target.id})));
         }
+        if self.holder(&target.id) != Some(session) {
+            self.claim_watches.remove(&target.id);
+        }
         self.claims.insert(target.id.clone(), session.to_owned());
         self.sessions
             .entry(session.to_owned())
@@ -392,6 +401,7 @@ impl Registry {
             .is_some_and(|holder| holder == session)
         {
             self.claims.remove(target);
+            self.claim_watches.remove(target);
         }
         self.dispose_unclaimed_leases();
     }
@@ -436,6 +446,9 @@ impl Registry {
                 true
             }
         });
+        for target in &released {
+            self.claim_watches.remove(target);
+        }
         released.sort();
         self.dispose_unclaimed_leases();
         released
@@ -583,6 +596,10 @@ impl Registry {
                 let _ = driver.dispose(&id);
             });
         }
+    }
+
+    pub fn watch_claim(&mut self, target: &str) -> std::sync::Weak<()> {
+        Arc::downgrade(self.claim_watches.entry(target.to_owned()).or_default())
     }
 
     /// The session holding `target`.

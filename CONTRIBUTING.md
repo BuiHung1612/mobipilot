@@ -23,7 +23,20 @@ By contributing, you agree that your contribution is licensed under the reposito
 
 ## Checks
 
-`just validate` runs what a change must pass: the build, clippy with warnings denied, the format check, the publish scan, the workflows' lint and audit, the dependencies' check, the tests, the scripts' own checks, the Android agent's and the iPhone runner's builds, the Kotlin codec cross-check, the fixture scripts' checks and builds, and `openspec validate --all --strict`. It needs the toolchain `rust-toolchain.toml` pins (`rustup toolchain install`), `just`, the OpenSpec CLI, and for the agent and the fixtures the Android SDK, a JDK, `kotlinc` and, on macOS, Xcode (`README.md`, Build). Without them:
+`just build` builds only the shipped CLI, daemon and MCP server. `just test` and
+`just test-fast` opt in to the fake driver for **tests only** and exercise the
+product and driver crates, including the CI/device workflow contracts. A local
+test run builds a test-enabled daemon in `target/debug`; run `just build` again
+before using that directory to check a normal daemon. For a change to the benchmark
+harness, run `just devtools-check` too. It lints the Criterion targets and runs the
+harness's own tests, without timing anything. Criterion is absent from normal builds and
+product tests; direct `cargo bench` invocations for these six suites require `--features benchmarks`. CI runs this lane for relevant diffs
+and both release platforms always run it; actual timing stays in `benchmarks.yml`
+(schedule or manual dispatch). Release verification requires a successful push or
+manual CI on the exact SHA with Audit and both Linux/macOS product-test steps
+actually run. Dispatch full CI for a docs-only commit before releasing it.
+
+`just validate` runs what a product change must pass: the build, clippy with warnings denied, the format check, the publish scan, the workflows' lint and audit, the dependencies' check, the tests, the scripts' own checks, the Android agent's and the iPhone runner's builds, the Kotlin codec cross-check, the fixture scripts' checks and builds, and `openspec validate --all --strict`. It needs the toolchain `rust-toolchain.toml` pins (`rustup toolchain install`), `just`, the OpenSpec CLI, and for the agent and the fixtures the Android SDK, a JDK, `kotlinc` and, on macOS, Xcode (`README.md`, Build). Without them:
 
 ```sh
 SKIP_AGENT_BUILD=1 FIXTURES=none just validate   # no agent build, no codec cross-check, no fixture build

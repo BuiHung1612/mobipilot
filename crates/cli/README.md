@@ -40,7 +40,7 @@ tests/               one file per concern: snapshot, errors, commands, sessions,
 |---|---|
 | `devices` | lists connected targets with their state, and what makes an unusable one usable |
 | `open <app> [--relaunch] [--env K=V]... [--wait] [--timeout MS]` | launches an app, claims its target, waits for the screen to settle, after the launch's first effect when it comes within a second, as a settle right after an action waits for one; leaves the app in front once its screen showed and settled, launching it again when another holds the front, as the home screen took it back from a running app launched while it went home, and fails with `not_in_front` naming what is in front when the app still is not (action-verdicts, design D4); returns at once when a dialog of system UI, such as a permission alert, stands in front of the app, naming it in `alert` and a warning, as it does one that came in front while the screen settled; the launch itself waits at most until the open's start plus its timeout, so on Android `--timeout` gives a cold `am start -W` slower than the adb client's 10 s read deadline the time it needs, and a launch past it fails with `deadline_exceeded` naming the launch and the deadline (android-pass-fixes, design D1) |
-| `link <url> [--app ID] [--no-confirm] [--expect-noop] [--tree-only] [--timeout MS]` | delivers a URL to the target and settles the screen (change `link-command`): the Simulator through `-[SimDevice openURL:error:]`, a physical iPhone through `xcrun devicectl device process launch --payload-url <url> <app>` (`--app`, else the app in front), Android through `am start -W -a android.intent.action.VIEW -d <url> [-p <app>]`; confirms the Open in alert of an iOS Simulator unless `--no-confirm`; prints `✓ Linked <url>, <app> in front on <target> (...)` and the interactive listing; `no_handler` when nothing handles the URL or the link changes nothing (`--expect-noop` makes no change the success, `noop: true`, and a change `unexpected_change`), `invalid_argument` for a string that is no URL; the app in front becomes the session's app |
+| `link <url> [--app ID] [--no-confirm] [--expect-noop | --wait-for SELECTOR] [--tree-only] [--timeout MS]` | delivers a URL to the target and settles the screen (change `link-command`): the Simulator through `-[SimDevice openURL:error:]`, a physical iPhone through `xcrun devicectl device process launch --payload-url <url> <app>` (`--app`, else the app in front), Android through `am start -W -a android.intent.action.VIEW -d <url> [-p <app>]`; confirms the Open in alert of an iOS Simulator unless `--no-confirm`; prints `✓ Linked <url>, <app> in front on <target> (...)` and the interactive listing; `no_handler` only when the OS reports no handler; an accepted iOS URL without an observable effect is `link_unconfirmed`: inspect or wait without resending; `--wait-for '#orders-title'` requires that marker in view, in the named foreground app if `--app` was supplied, even if that screen was already open (`--expect-noop` makes no change the success, `noop: true`, and a change `unexpected_change`), `invalid_argument` for a string that is no URL; the app in front becomes the session's app |
 | `close [--keep]` | stops the app this session opened and releases the target; `--keep` releases the target and leaves the app running, so the next session finds it as this one left it |
 | `device release [--stale]` | releases claims without stopping apps; by default your session only, with `--stale` missing session records or sessions idle for five minutes, excluding commands in flight; an exact `--device ID` or `--platform` narrows the selection |
 | `cancel` | ends this session's command in flight, such as a wait another shell or client left running: it fails with `cancelled` within about 100 ms, a tap or tree read already under way finishing first and a click whose tap went in completing with a warning; replies once the command has ended, naming it, or that nothing was in flight |
@@ -352,6 +352,21 @@ gains `"kept": true`; `cancel` prints `✓ Cancelled the wait in flight on
 emulator-5554`, or `✓ Nothing in flight to cancel`, its data
 `{"cancelled", "action", "target"}`.
 
+JSON UI results can also include a top-level `receipt` (beside `data`
+for one command or `result` for a batch step). It does not change the exit
+status or the action's data:
+
+- `dispatch`: `accepted`, `rejected`, `not_dispatched` or `unknown`.
+  Acceptance is not proof of an app effect. Unknown is not proof nothing ran.
+- `verification`: `confirmed`, `unmet`, `unverified` or `not_requested`.
+  A wait timeout and a failed tree read are different outcomes.
+- `observation`: `available`, `unavailable` or `not_requested`. A listing
+  is evidence to inspect, not permission to reuse its refs if the UI changed.
+
+An input with a failed `--expect` can therefore have an `accepted` receipt
+and still fail. A link may be accepted without its destination being
+verified. A diagnostic is best effort and does not change the verdict.
+
 Every failure exits with status 1 and carries a snake_case code. The CLI's
 own are `invalid_argument` (usage), `unknown_command`, `invalid_config`,
 `daemon_unavailable`, `daemon_timeout`, `doctor_failed` and
@@ -457,9 +472,11 @@ waits up to 5 s for (`crates/daemon/README.md`, Shutdown), so the next
 command starts a fresh daemon that never meets the old one's agent; a
 target that had not stopped within the 5 s is named in `data.notStopped`
 and in a warning. With no daemon running, `shutdown` succeeds with
-`{"stopped": false}` and the warning `no daemon was running`. Requests are
-retried up to five times on transient errors, 200 ms times the attempt
-apart, and the reply is awaited for the command's own timeout plus 10 s,
+`{"stopped": false}` and the warning `no daemon was running`. Known reads
+and failures before a send retry up to five times on transient errors,
+200 ms times the attempt apart. Once writing an input request began, a
+lost reply does not trigger another send; inspect before repeating it.
+The reply is awaited for the command's own timeout plus 10 s,
 at least 30 s; a wait that names no timeout may run to its session's
 default, which the CLI cannot know, so it is awaited up to the 600 s
 ceiling.
@@ -492,6 +509,24 @@ exit status is 1 when any entry failed:
 ```json
 [{"command":["get","text","#login-status"],"error":null,"result":{"text":"Signed out"},"success":true},{"code":"unknown_ref","command":["click","@e99"],"error":"@e99 is not a ref from session \"default\"'s snapshots of emulator-5554; take a snapshot and use the refs it prints","result":null,"success":false}]
 ```
+
+For a single target, one request carries the entire prevalidated plan (up to
+256 steps and ten minutes). The daemon holds the same target worker across
+actions, guards, and the optional final screen. It does not return to the
+model between steps. A malformed entry prevents the whole plan from starting.
+A guard failure, stale reference, lost claim, expired deadline or unknown
+delivery stops further input, including when `--bail` is off. No action is
+automatically resent after a lost or malformed reply.
+
+Mixed targets, host/session administration, intentional client composites
+(scroll-assisted click, keyboard show, strict wait, screenshot bursts) and
+opt-in session recording use the per-step compatibility path. An older daemon
+can select that path only by explicitly rejecting the batch action before
+dispatch; a guard it cannot verify fails closed. A terminal checkpoint requires
+a modern daemon and one shared target lease; there is no per-step checkpoint
+fallback. Per-step trace time in a packed batch is worker elapsed time, not a
+separate socket round trip. Recording or explicitly requested failure evidence
+may make additional local reads.
 
 Entries use the batch's flags, except a `--session`, `--device`,
 `--platform` or `--force` on the entry's own line. A command that does not
@@ -643,7 +678,7 @@ running daemon on a fake target, the daemon's reply included, so it bounds
 that overhead from above:
 
 ```sh
-cargo build --release -p mobipilot -p mobipilot-daemon
+cargo build --release -p mobipilot -p mobipilot-daemon --features mobipilot-daemon/fake-driver
 export MOBIPILOT_SOCKET_DIR="$(mktemp -d)" MOBIPILOT_FAKE_TARGETS=android
 target/release/mobipilot status > /dev/null    # starts the daemon
 hyperfine --warmup 5 --runs 300 -N --export-json overhead.json 'target/release/mobipilot status'

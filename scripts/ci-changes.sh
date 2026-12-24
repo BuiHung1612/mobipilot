@@ -39,7 +39,10 @@
 # diff touches fixtures/ or agent-ios/, and apple=false otherwise, scripts/, the
 # justfile and the CI workflow included, since nothing there builds a fixture.
 #
-# Usage: scripts/ci-changes.sh <base> <head> [artifacts|apple|linux|macos]
+# With `devtools`, opt into validating the harness and Criterion sources when
+# their inputs change. This is correctness testing, never benchmark measurement.
+#
+# Usage: scripts/ci-changes.sh <base> <head> [artifacts|apple|linux|macos|devtools]
 #
 # Prints code=true or code=false on stdout, the line a step appends to
 # $GITHUB_OUTPUT, and on stderr each path that made the change code, as
@@ -47,14 +50,15 @@
 # arguments and with git's status when git fails, printing no answer.
 set -euo pipefail
 
-if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ $# -eq 3 ] && [ "$3" != artifacts ] && [ "$3" != apple ] && [ "$3" != linux ] && [ "$3" != macos ]; }; then
-  echo "usage: scripts/ci-changes.sh <base> <head> [artifacts|apple|linux|macos]" >&2
+if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ $# -eq 3 ] && [ "$3" != artifacts ] && [ "$3" != apple ] && [ "$3" != linux ] && [ "$3" != macos ] && [ "$3" != devtools ]; }; then
+  echo "usage: scripts/ci-changes.sh <base> <head> [artifacts|apple|linux|macos|devtools]" >&2
   exit 2
 fi
 
 # documentation <path>: whether the path is in the documentation set.
 documentation() {
   case $1 in
+    fixtures/CONTRACT.md) return 1 ;; # input to the developer harness
     *.md | docs/* | openspec/* | .github/ISSUE_TEMPLATE/* | .github/CODEOWNERS | .github/dependabot.yml) return 0 ;;
     */*) return 1 ;;
     LICENSE*) return 0 ;;
@@ -90,7 +94,17 @@ if [ $# -eq 3 ]; then
   count=0
   while IFS= read -r -d '' path; do
     count=$((count + 1))
-    if [ "$3" = apple ]; then
+    if [ "$3" = devtools ]; then
+      documentation "$path" && continue
+      # Harness sources, direct Cargo dependency (wire), microbenchmark targets and
+      # their build configuration, test fixtures, baselines, commands and CI plumbing.
+      case $path in
+        crates/bench/* | crates/*/benches/* | crates/wire/* | crates/*/Cargo.toml | \
+        Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/* | justfile | \
+        scripts/bench-*.sh | scripts/check-devtools.sh | scripts/ci-changes.sh | \
+        .github/workflows/* | reports/micro/* | fixtures/CONTRACT.md | agent-ios/VERSION) touched=true ;;
+      esac
+    elif [ "$3" = apple ]; then
       case $path in fixtures/* | agent-ios/*) touched=true ;; esac
     else
       case $path in

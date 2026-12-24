@@ -104,7 +104,7 @@ either opening names the server, its version and the instructions card.
 
 The first call starts the daemon when none of this build serves, as the
 CLI's first command does, with the server's environment, so
-`MOBIPILOT_DRIVERS` and the fake targets' variables reach it. The
+`MOBIPILOT_DRIVERS` reaches it. Scripted targets in a private socket directory require a test daemon built with `cargo build -p mobipilot-daemon --features fake-driver`. The
 server checks the daemon's version on that first call and again only
 after a call that finds no daemon listening, which starts one the same
 way (`cli::client::call_checked`, design D3 of `profiling`): the calls

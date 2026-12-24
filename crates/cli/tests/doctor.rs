@@ -448,7 +448,8 @@ fn drivers_are_named_and_a_daemon_without_one_warns() {
         Ok(json!({"pid": 1, "version": "v", "drivers": [], "compatibility": {"rows": []}}));
     let (status, _, hint) = none.check("drivers");
     assert_eq!(status, Status::Warn);
-    assert!(hint.unwrap_or_default().contains("MOBIPILOT_FAKE_TARGETS"));
+    let hint = hint.unwrap_or_default();
+    assert!(hint.contains("MOBIPILOT_FAKE_TARGETS") && hint.contains("--features fake-driver"));
 }
 
 /// A daemon built without a platform (a cargo feature of the daemon) lists

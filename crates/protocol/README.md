@@ -27,7 +27,7 @@ tests/           one file per task: schema, framing, handshake, events, liveness
 benches/         codec.rs: microbenchmarks of the codec and the framing; support/: their seeded inputs and the counting allocator
 ```
 
-`cargo bench -p mobipilot-protocol -- --noplot [filter]` runs the benchmarks of design
+`cargo bench -p mobipilot-protocol --features benchmarks -- --noplot [filter]` runs the benchmarks of design
 D14 of the `microbenchmarks` change with criterion's default settings, about
 10 s each, and prints each one's allocations per iteration as
 `allocations <id> <allocations> <bytes>`. A number that goes into a report

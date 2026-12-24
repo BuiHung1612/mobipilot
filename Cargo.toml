@@ -2,6 +2,13 @@
 # The Simulator driver's in-guest reader lives inside its crate (design D11),
 # one level below the glob.
 members = ["crates/*", "crates/simulator/reader", "agent-ios"]
+# Leave only the developer's benchmark harness opt-in. CI still explicitly includes
+# every current or future runtime member with --workspace --exclude mobipilot-bench.
+default-members = [
+    "crates/android", "crates/cli", "crates/daemon", "crates/ios", "crates/mcp",
+    "crates/mirror", "crates/protocol", "crates/simulator", "crates/simulator/reader",
+    "crates/wire", "agent-ios",
+]
 resolver = "3"
 
 # Each package is named for crates.io, `mobipilot` for the CLI and

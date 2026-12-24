@@ -11,30 +11,45 @@
 # there. Only the Compose fixture builds on Linux: the SwiftUI fixture and the
 # Expo fixture's default iOS build need Xcode, and the iOS runner and the
 # fixtures' device builds Xcode and MOBIPILOT_IOS_TEAM, without which they
-# are skipped. CI's Linux job runs `just validate` with FIXTURES=compose, and
-# its macOS job with FIXTURES=expo,swiftui and SKIP_AGENT_BUILD=1, which skips
-# the iOS runner's build as it skips the Android agent's.
+# are skipped. CI's Linux job builds the Compose fixture, while its macOS job
+# uses FIXTURES=expo,swiftui and SKIP_AGENT_BUILD=1. Both run the core tests.
+# Harness correctness is a separate, change-selected lane; timing is not a CI gate.
 
 [private]
 default:
     @just --list
 
-# Build every crate in the workspace
+# Build the three shipped programs with their normal features; never a fixture daemon
 build:
-    cargo build --workspace
+    cargo build --locked -p mobipilot -p mobipilot-daemon -p mobipilot-mcp
 
-# Run every test in the workspace
-test:
-    cargo test --workspace
+# A feature-enabled test cannot verify a shipped daemon refuses synthetic targets.
+[private]
+test-default-daemon:
+    cargo test --locked -p mobipilot-daemon --test fake_feature
 
-# The same tests under cargo-nextest, which runs the test binaries side by side; nextest has no doctests, so cargo test runs them
-test-fast:
-    cargo nextest run --workspace --no-fail-fast
-    cargo test --workspace --doc
+# Run the no-fake cases first, then build the fixture-enabled daemon for integration tests.
+[private]
+test-binaries: test-default-daemon
+    cargo build --locked -p mobipilot -p mobipilot-daemon -p mobipilot-mcp --features mobipilot-daemon/fake-driver
 
-# Run clippy on all targets with warnings denied
+# Run every product/driver test, including doctests. Harness-only tests live in devtools-check.
+test: test-binaries
+    MOBIPILOT_TESTS_PREBUILT=1 cargo test --locked --workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver
+
+# Same product tests under nextest; nextest has no doctests, so Cargo runs those
+test-fast: test-binaries
+    MOBIPILOT_TESTS_PREBUILT=1 cargo nextest run --locked --workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver --no-fail-fast
+    cargo test --locked --workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver --doc
+
+# Lint production targets with normal features, and their test targets with the fake driver
 lint:
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --locked --workspace --exclude mobipilot-bench --lib --bins -- -D warnings
+    cargo clippy --locked --workspace --exclude mobipilot-bench --tests --examples --features mobipilot-daemon/fake-driver -- -D warnings
+
+# Validate the developer harness and Criterion targets without running any timed benchmarks
+devtools-check:
+    scripts/check-devtools.sh
 
 # Format all Rust sources in place
 fmt:
@@ -63,7 +78,7 @@ lint-workflows:
     if command -v actionlint >/dev/null 2>&1; then actionlint; else echo "actionlint not present, skipping"; fi
     if command -v zizmor >/dev/null 2>&1; then zizmor --no-progress .github; else echo "zizmor not present, skipping"; fi
 
-# Check the daemon builds with no platform, each one and each pair (its android, ios and simulator features), tests and benchmarks included
+# Check the daemon builds with no platform, each one and each pair (its android, ios and simulator features), production/test targets; benchmarks are opt-in
 platforms:
     for features in "" android ios simulator android,ios android,simulator ios,simulator; do echo "mobipilot-daemon --no-default-features --features [$features]"; cargo check -p mobipilot-daemon --all-targets --no-default-features --features "$features"; done
 
@@ -110,10 +125,10 @@ bench-ab base *args:
 openspec-validate:
     openspec validate --all --strict
 
-# Run build, lint, fmt-check, check-public, lint-workflows, deny, test, scripts-test,, agent-build, agent-ios-build, codec-test, fixtures-test, fixtures-build and openspec-validate, stopping at the first failure
+# Run build, lint, fmt-check, check-public, lint-workflows, deny, test, scripts-test, agent-build, agent-ios-build, codec-test, fixtures-test, fixtures-build and openspec-validate, stopping at the first failure
 validate: build lint fmt-check check-public lint-workflows deny test scripts-test agent-build agent-ios-build codec-test fixtures-test fixtures-build openspec-validate
 
 # Device-free C2 tasks and microbenchmarks against the committed host baseline
 bench-check:
-    cargo build -p mobipilot -p mobipilot-daemon -p mobipilot-bench -j2
+    cargo build -p mobipilot -p mobipilot-daemon -p mobipilot-bench --features mobipilot-daemon/fake-driver -j2
     target/debug/mobipilot-bench --compare crates/bench/baseline.json

@@ -9,18 +9,22 @@ pub mod batch;
 pub mod client;
 pub mod config;
 pub mod doctor;
+mod evidence;
 pub mod output;
 mod privacy;
+pub mod receipt;
 mod record;
 mod report;
 pub mod request;
 mod setup;
-mod trace;
+pub mod step;
+pub mod trace;
 mod wireless;
 
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
+use std::time::Instant;
 
 use clap::Parser;
 use clap::error::ErrorKind;
@@ -28,6 +32,7 @@ use serde_json::Value;
 
 use crate::client::{Failure, Reply};
 use crate::code::{DOCTOR_FAILED, INVALID_CONFIG, UNKNOWN_COMMAND};
+use crate::receipt::Receipt;
 
 /// The codes the CLI raises itself; the daemon's travel in its replies.
 pub mod code {
@@ -109,10 +114,14 @@ pub(crate) fn write(stream: &mut dyn Write, text: &str) {
 
 /// Prints `reply` and returns the exit status: 0 on success, 1 on failure.
 pub(crate) fn finish(json: bool, action: &str, reply: &Reply) -> i32 {
+    finish_receipt(json, action, reply, None)
+}
+
+fn finish_receipt(json: bool, action: &str, reply: &Reply, receipt: Option<Receipt>) -> i32 {
     if json {
         write(
             &mut std::io::stdout().lock(),
-            &format!("{}\n", output::json_line(reply)),
+            &format!("{}\n", output::json_line_with_receipt(reply, receipt)),
         );
     } else {
         let (out, err) = output::human(action, reply);
@@ -268,6 +277,17 @@ pub fn default_session_at(device: Option<&str>, cwd: &Path) -> String {
 
 /// Runs one command against the daemon: its action and the reply.
 pub(crate) fn execute(command: &args::Command, settings: &Settings, cwd: &Path) -> (String, Reply) {
+    execute_planned(command, settings, cwd, None)
+}
+
+/// Only public execution requests an atomic follow-up. Internal helper reads, explicit
+/// scroll recovery and bursts keep their original raw action shape.
+pub(crate) fn execute_planned(
+    command: &args::Command,
+    settings: &Settings,
+    cwd: &Path,
+    after: Option<&wire::AfterStep>,
+) -> (String, Reply) {
     if let args::Command::Screenshot(shot) = command
         && let Some(count) = shot.burst
     {
@@ -280,20 +300,33 @@ pub(crate) fn execute(command: &args::Command, settings: &Settings, cwd: &Path) 
         return keyboard_show(target, settings, cwd);
     }
     let started = std::time::Instant::now();
-    let request = match request::request(command, settings, cwd, client::request_id()) {
+    let mut request = match request::request(command, settings, cwd, client::request_id()) {
         Ok(request) => request,
         Err(failure) => return (String::new(), Reply::failed(failure)),
     };
     let action = request.command.action().to_owned();
+    if let Some(after) = after.filter(|after| after.requested()) {
+        request = step::request(request, after);
+    }
     let mut reply = snapshot_retry(&action, || {
-        client::call(&settings.endpoint, &request::line(&request)).unwrap_or_else(Reply::failed)
+        client::call_typed(&settings.endpoint, &request).unwrap_or_else(Reply::failed)
     });
     if let args::Command::Click(click) = command
         && click.scroll
-        && reply.code.as_deref() == Some("element_offscreen")
+        && (reply.code.as_deref() == Some("element_offscreen")
+            || reply
+                .data
+                .pointer("/stepResultV1/action/code")
+                .and_then(Value::as_str)
+                == Some("element_offscreen"))
         && let [target] = click.target.as_slice()
     {
-        reply = click_after_scrolling(target, settings, cwd, reply, &request);
+        let first = reply
+            .data
+            .get_mut("stepResultV1")
+            .and_then(|v| serde_json::from_value::<wire::StepOutcome>(v.take()).ok())
+            .map_or(reply, |s| s.action.into());
+        reply = click_after_scrolling(target, settings, cwd, first, &request);
     }
     let strict = matches!(command, args::Command::Wait(wait) if wait.strict);
     let mut reply = if strict { strictly(reply) } else { reply };
@@ -469,8 +502,7 @@ fn click_after_scrolling(
         failed.error = Some(format!("{}; {note}", failed.error.unwrap_or_default()));
         return failed;
     }
-    let mut retried =
-        client::call(&settings.endpoint, &request::line(request)).unwrap_or_else(Reply::failed);
+    let mut retried = client::call_typed(&settings.endpoint, request).unwrap_or_else(Reply::failed);
     let note = "scrolled the element into view and tapped again (click --scroll)";
     if retried.success {
         retried.warning = Some(
@@ -528,14 +560,45 @@ fn strictly(reply: Reply) -> Reply {
 /// status.
 pub fn run(args: Vec<OsString>) -> i32 {
     trace::start();
+    let started = Instant::now();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let terminal = trace::TerminalTrace::from_env(&cwd, trace::Source::Cli);
     let cli = match args::Cli::try_parse_from(&args) {
         Ok(cli) => cli,
-        Err(error) => return usage_error(&error, wants_json(&args)),
+        Err(error) => {
+            let exit = usage_error(&error, wants_json(&args));
+            if exit != 0
+                && let Some(trace) = &terminal
+            {
+                let code = if error.kind() == ErrorKind::InvalidSubcommand {
+                    UNKNOWN_COMMAND
+                } else {
+                    code::INVALID_ARGUMENT
+                };
+                trace.record_with_code(
+                    "invalid",
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    Some(code),
+                );
+            }
+            return exit;
+        }
     };
     let global = &cli.global;
     let config = match config::load(global.config.as_deref()) {
         Ok(config) => config,
         Err(message) => {
+            if let Some(trace) = &terminal {
+                trace.record_with_code(
+                    "invalid",
+                    false,
+                    Receipt::NOT_DISPATCHED,
+                    started.elapsed(),
+                    Some(INVALID_CONFIG),
+                );
+            }
             let failure = Failure::new(INVALID_CONFIG, message);
             return finish(global.json, "", &Reply::failed(failure));
         }
@@ -568,9 +631,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
             drivers: config.drivers,
         },
     };
-    let cwd = std::env::current_dir().unwrap_or_default();
     match &cli.command {
-        args::Command::Batch(batch) => return batch::run(batch, &settings, &cwd),
+        args::Command::Batch(batch) => {
+            return batch::run_with_trace(batch, &settings, &cwd, terminal.as_ref());
+        }
         args::Command::Help(help) => return help_topic(&help.topic, settings.json),
         args::Command::Doctor => return doctor_command(&settings),
         args::Command::Setup(setup) => return setup::run(setup),
@@ -601,6 +665,15 @@ pub fn run(args: Vec<OsString>) -> i32 {
             match snapshot.grep.as_deref().map(regex::Regex::new) {
                 Some(Err(error)) => {
                     let failure = Failure::new(code::INVALID_ARGUMENT, format!("--grep: {error}"));
+                    if let Some(trace) = &terminal {
+                        trace.record_with_code(
+                            "invalid",
+                            false,
+                            Receipt::NOT_DISPATCHED,
+                            started.elapsed(),
+                            Some(code::INVALID_ARGUMENT),
+                        );
+                    }
                     return finish(settings.json, "", &Reply::failed(failure));
                 }
                 Some(Ok(pattern)) => Some(pattern),
@@ -610,7 +683,8 @@ pub fn run(args: Vec<OsString>) -> i32 {
         _ => None,
     };
     let probe = record::probe(&cli.command, &settings);
-    let (action, mut reply) = execute(&cli.command, &settings, &cwd);
+    let after = step_after(&cli.command, &settings, true);
+    let (action, mut reply) = execute_planned(&cli.command, &settings, &cwd, Some(&after));
     if let args::Command::Snapshot(snapshot) = &cli.command {
         trim_listing(&mut reply, pattern.as_ref(), snapshot.max_lines);
     }
@@ -618,9 +692,28 @@ pub fn run(args: Vec<OsString>) -> i32 {
         args::Command::Snapshot(snapshot) if snapshot.since.is_some() => "snapshot_since".into(),
         _ => action,
     };
-    let mut reply = follow_up(&cli.command, &action, reply, &settings, true);
+    let (mut reply, receipt) = follow_up(&cli.command, &action, reply, &settings, true);
     record::step(&cli.command, probe, &mut reply, &settings, &cwd);
-    finish(settings.json, &action, &reply)
+    if let Some(trace) = &terminal {
+        let name = if action.is_empty() {
+            "invalid"
+        } else {
+            &action
+        };
+        trace.record_with_code(
+            name,
+            reply.success,
+            receipt,
+            started.elapsed(),
+            reply.code.as_deref(),
+        );
+    }
+    finish_receipt(
+        settings.json,
+        &action,
+        &reply,
+        Receipt::applies_to(&action).then_some(receipt),
+    )
 }
 
 /// A snapshot's listing cut to the lines that match `pattern` and to
@@ -679,17 +772,12 @@ pub fn redact(reply: &mut Reply, secret: &str) {
     if secret.is_empty() {
         return;
     }
-    fn walk(value: &mut Value, secret: &str) {
-        match value {
-            Value::String(text) => *text = text.replace(secret, MASK),
-            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, secret)),
-            Value::Object(map) => map.values_mut().for_each(|item| walk(item, secret)),
-            _ => {}
-        }
+    wire::redact_value(&mut reply.data, secret);
+    if let Some(code) = &mut reply.code {
+        wire::redact_code(code, secret);
     }
-    walk(&mut reply.data, secret);
     for text in [&mut reply.error, &mut reply.warning].into_iter().flatten() {
-        *text = text.replace(secret, MASK);
+        wire::redact_text(text, secret);
     }
 }
 
@@ -702,120 +790,122 @@ fn secret_of(command: &args::Command) -> Option<&str> {
     }
 }
 
-/// What follows a command that went in: its `--expect` checks, then, with
-/// `delta`, the screen's delta after an action and the listing a wait for an
-/// element brings; a secret text taken out of all of it.
+/// A typed follow-up plan. No delta is taken on intermediate batch steps unless requested.
+pub(crate) fn step_after(
+    command: &args::Command,
+    settings: &Settings,
+    delta: bool,
+) -> wire::AfterStep {
+    let observe = if !delta {
+        wire::ObserveStep::None
+    } else {
+        match command {
+            args::Command::Wait(wait) if !wait.after.no_delta && waits_on(wait) => {
+                wire::ObserveStep::Full
+            }
+            _ if after(command).is_some_and(|flags| !flags.no_delta) => wire::ObserveStep::Delta,
+            _ => wire::ObserveStep::None,
+        }
+    };
+    wire::AfterStep {
+        expect: expectation(command).map(|(text, gone)| wire::TextGuard {
+            text: text.into(),
+            gone,
+            timeout_ms: settings.default_timeout.unwrap_or(3000),
+        }),
+        observe,
+        not_after_ms: None,
+    }
+}
+
+pub(crate) fn render_step(
+    command: &args::Command,
+    mut result: wire::StepOutcome,
+) -> (Reply, Receipt) {
+    if let Some(secret) = secret_of(command) {
+        result.redact(secret);
+    }
+    if matches!(command,args::Command::Wait(w) if w.strict)
+        && result.action.success
+        && result.action.data["settled"] == false
+    {
+        return (strictly(result.action.into()), result.receipt);
+    }
+    let mut reply: Reply = result.failure.unwrap_or(result.action).into();
+    if reply.success
+        && let Some(screen) = result.screen
+    {
+        let mut screen: Reply = screen.into();
+        if matches!(command, args::Command::Wait(_)) {
+            trim_listing(&mut screen, None, Some(60));
+        }
+        if let Some(data) = reply.data.as_object_mut() {
+            let mut after = serde_json::json!({"snapshot":screen.data["snapshot"].take()});
+            if let Some(new) = screen.data.get_mut("newText") {
+                after["newText"] = new.take();
+            }
+            data.insert("after".into(), after);
+        }
+    }
+    (reply, result.receipt)
+}
+
+/// A terminal reply keeps the receipt of its original input even if its guard failed.
 pub(crate) fn follow_up(
     command: &args::Command,
     action: &str,
     reply: Reply,
     settings: &Settings,
     delta: bool,
-) -> Reply {
-    let mut followed = followed(command, action, reply, settings, delta);
-    if let Some(secret) = secret_of(command) {
-        redact(&mut followed, secret);
+) -> (Reply, Receipt) {
+    let after = step_after(command, settings, delta);
+    // Keyboard show is a legacy local composite rather than a driver action.
+    if matches!(
+        command,
+        args::Command::Keyboard(args::KeyboardArgs {
+            action: args::KeyboardAction::Show { .. }
+        })
+    ) {
+        let receipt = Receipt::from_reply("keyboard_show", &reply);
+        return (reply, receipt);
     }
-    followed
+    if !Receipt::applies_to(action) && !after.requested() {
+        return (reply, Receipt::NOT_DISPATCHED);
+    }
+    let Ok(request) = request::request(command, settings, Path::new("."), String::new()) else {
+        let receipt = Receipt::NOT_DISPATCHED;
+        return (reply, receipt);
+    };
+    let result = step::finish_received(&request.command, &after, reply);
+    render_step(command, result)
 }
 
-fn followed(
-    command: &args::Command,
-    action: &str,
-    reply: Reply,
-    settings: &Settings,
-    delta: bool,
-) -> Reply {
-    if !reply.success {
-        return reply;
-    }
-    if let Some(failed) = unmet_expectation(command, action, settings) {
-        return failed;
-    }
-    if !delta {
-        return reply;
-    }
-    match command {
-        args::Command::Wait(wait) if !wait.after.no_delta && waits_on(wait) => {
-            with_listing(reply, settings)
-        }
-        _ => match after(command) {
-            Some(after) if !after.no_delta => with_delta(reply, settings),
-            _ => reply,
-        },
-    }
-}
-
-/// How long `--expect` waits when no timeout is set, in ms.
-const EXPECT_MS: u64 = 3000;
-
-/// The failure of an action whose `--expect` text did not show, or whose
-/// `--expect-gone` text still does, within the timeout after the action (the
-/// wait polls, and a settle first would cost 3 s on a screen that never
-/// rests), with the screen as it is; `None` when it was as expected or nothing was asked.
-fn unmet_expectation(command: &args::Command, action: &str, settings: &Settings) -> Option<Reply> {
+/// The condition the caller explicitly wants verified after an action.
+fn expectation(command: &args::Command) -> Option<(&str, bool)> {
     let flags = match command {
-        args::Command::Click(a) => &a.after,
-        args::Command::Fill(a) => &a.after,
-        args::Command::Type(a) => &a.after,
-        args::Command::Press(a) => &a.after,
-        args::Command::Swipe(a) => &a.after,
-        args::Command::Scroll(a) => &a.after,
-        args::Command::Wait(a) => &a.after,
-        _ => return None,
+        args::Command::Wait(wait) => &wait.after,
+        _ => after(command)?,
     };
-    let (text, gone) = match (&flags.expect, &flags.expect_gone) {
-        (Some(text), _) => (text, false),
-        (None, Some(text)) => (text, true),
-        _ => return None,
-    };
-    let timeout = settings.default_timeout.unwrap_or(EXPECT_MS);
-    let waited = ask(
-        settings,
-        wire::Command::Wait(wire::Wait {
-            text: Some(text.clone()),
-            state: if gone { "hidden" } else { "visible" }.to_owned(),
-            timeout: Some(timeout).into(),
-            ..wire::Wait::default()
-        }),
-    );
-    if waited.is_some_and(|r| r.success) {
-        return None;
+    match (&flags.expect, &flags.expect_gone) {
+        (Some(text), _) => Some((text, false)),
+        (None, Some(text)) => Some((text, true)),
+        _ => None,
     }
-    let mut screen = ask(
-        settings,
-        wire::Command::Snapshot(wire::Snapshot {
-            interactive: true,
-            ..wire::Snapshot::default()
-        }),
-    )
-    .filter(|r| r.success)?;
-    trim_listing(&mut screen, None, Some(WAIT_LISTING_LINES));
-    let says = if gone {
-        format!("{text:?} still shows")
-    } else {
-        format!("{text:?} did not show")
-    };
-    Some(Reply::failed(Failure::new(
-        code::EXPECTATION_FAILED,
-        format!(
-            "after {action}, {says} within {timeout} ms of the action; the screen shows:\n{}",
-            screen.data["snapshot"]
-                .as_str()
-                .unwrap_or_default()
-                .trim_end()
-        ),
-    )))
+}
+
+fn follow_up_request(settings: &Settings, command: wire::Command) -> wire::Request {
+    let mut request = request::bare(command, &settings.session, client::request_id());
+    request.platform = settings.platform.as_ref().map(|p| p.to_ascii_lowercase());
+    request.device = settings.device.clone();
+    request.default_timeout = settings.default_timeout.into();
+    request
 }
 
 /// `command` asked of the daemon for the session's target; `None` when it
 /// could not be had.
 fn ask(settings: &Settings, command: wire::Command) -> Option<Reply> {
-    let mut request = request::bare(command, &settings.session, client::request_id());
-    request.platform = settings.platform.as_ref().map(|p| p.to_ascii_lowercase());
-    request.device = settings.device.clone();
-    request.default_timeout = settings.default_timeout.into();
-    client::call(&settings.endpoint, &request::line(&request)).ok()
+    let request = follow_up_request(settings, command);
+    client::call_typed(&settings.endpoint, &request).ok()
 }
 
 /// Whether `wait` is for an element or text rather than a time, a settle
@@ -828,62 +918,6 @@ fn waits_on(wait: &args::WaitArgs) -> bool {
                 .target
                 .as_ref()
                 .is_some_and(|t| t.parse::<u64>().is_err()))
-}
-
-/// The most lines of the listing a wait adds to its answer.
-const WAIT_LISTING_LINES: usize = 60;
-
-/// `reply` of a wait that found its element or text, with the screen's
-/// interactive listing and its refs, so that what a search or a load brought
-/// needs no snapshot of its own. A listing that cannot be had leaves the
-/// reply as it was.
-fn with_listing(mut reply: Reply, settings: &Settings) -> Reply {
-    let Some(mut listing) = ask(
-        settings,
-        wire::Command::Snapshot(wire::Snapshot {
-            interactive: true,
-            ..wire::Snapshot::default()
-        }),
-    )
-    .filter(|r| r.success) else {
-        return reply;
-    };
-    trim_listing(&mut listing, None, Some(WAIT_LISTING_LINES));
-    if let Value::Object(data) = &mut reply.data {
-        data.insert(
-            "after".to_owned(),
-            serde_json::json!({"snapshot": listing.data["snapshot"]}),
-        );
-    }
-    reply
-}
-
-/// `reply` with `after`: the screen's delta, as `snapshot -i --delta` gives
-/// it, so that an agent needs no snapshot after an action. It is read right
-/// after the action's first effect, which the action's own reply waited for,
-/// and not after a settle: a frame signal says the screen changed, not that
-/// it stopped, and a screen that never rests, a carousel or a banner, made
-/// every action wait the 3 s a settle gives up after. An agent that needs
-/// content that comes later asks for it, with `--expect TEXT`, `wait --text`
-/// or `wait --settle`. A delta that cannot be had leaves the reply as it
-/// was.
-fn with_delta(mut reply: Reply, settings: &Settings) -> Reply {
-    let delta = wire::Command::Snapshot(wire::Snapshot {
-        interactive: true,
-        delta: true,
-        ..wire::Snapshot::default()
-    });
-    let Some(delta) = ask(settings, delta).filter(|r| r.success) else {
-        return reply;
-    };
-    if let Value::Object(data) = &mut reply.data {
-        let mut after = serde_json::json!({"snapshot": delta.data["snapshot"]});
-        if let Some(new_text) = delta.data.get("newText") {
-            after["newText"] = new_text.clone();
-        }
-        data.insert("after".to_owned(), after);
-    }
-    reply
 }
 
 #[cfg(test)]

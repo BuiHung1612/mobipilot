@@ -3,8 +3,11 @@
 
 mod act;
 mod aim;
+mod batch;
 mod capabilities;
+mod checkpoint;
 mod link;
+mod step;
 mod tools;
 mod view;
 
@@ -34,18 +37,56 @@ pub(crate) const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// What a command on a target's worker knows of its request beside its
 /// parameters.
+#[derive(Clone)]
 pub(crate) struct Call {
+    /// An optional batch claim witness: only the registry owns its strong side.
+    lease: Option<std::sync::Weak<()>>,
     pub session: String,
     /// The timeout of a waiting command that names none: the session's,
     /// else the one the request carries.
     pub default_timeout: Param<Option<u64>>,
 }
 
-/// A command that runs on a target's worker, with its parameters.
-type OnTarget<A> = fn(&mut Attached, &Call, &A) -> Outcome;
-
 pub(crate) fn handle(daemon: &Daemon, request: &Request) -> Outcome {
+    if let (Command::VerifiedStep(_), Some(_)) = (&request.command, &request.after_step) {
+        return Err(Failure::new(
+            code::INVALID_ARGUMENT,
+            "nested verification is not permitted",
+        ));
+    }
+    if let Some(after) = &request.after_step {
+        if after.expect.is_some() {
+            return Err(Failure::new(
+                code::INVALID_ARGUMENT,
+                "use verified_step for required guards; afterStep is optional observation only",
+            ));
+        }
+        let spec = ::wire::StepSpec {
+            command: Box::new(request.command.clone()),
+            after: after.clone(),
+        };
+        spec.validate()
+            .map_err(|e| Failure::new(code::INVALID_ARGUMENT, e))?;
+        let deadline = after.deadline();
+        let result = on_target(daemon, request, move |target, call| {
+            step::pack(step::run(target, call, &spec, deadline))
+        })
+        .map(|(out, _)| out);
+        daemon.registry().touch(&request.session);
+        return result;
+    }
     let outcome = match &request.command {
+        Command::VerifiedStep(spec) => {
+            spec.validate()
+                .map_err(|e| Failure::new(code::INVALID_ARGUMENT, e))?;
+            let deadline = spec.after.deadline();
+            let spec = spec.clone();
+            on_target(daemon, request, move |target, call| {
+                step::pack(step::run(target, call, &spec, deadline))
+            })
+            .map(|(out, _)| out)
+        }
+        Command::Batch(args) => batch::handle(daemon, request, args),
         Command::Status(_) => status(daemon),
         Command::Devices(_) => devices(daemon, request),
         Command::DeviceRelease(args) => {
@@ -62,23 +103,45 @@ pub(crate) fn handle(daemon: &Daemon, request: &Request) -> Outcome {
         Command::SetTimeout(args) => set_timeout(daemon, &request.session, args),
         Command::Doctor(_) => doctor(daemon),
         Command::Capabilities(_) => capabilities::capabilities(daemon, request),
-        Command::Open(args) => run(daemon, request, args, open),
-        Command::Link(args) => run(daemon, request, args, link::link),
-        Command::Snapshot(args) => run(daemon, request, args, view::snapshot),
-        Command::DiffSnapshot(args) => run(daemon, request, args, view::diff_snapshot),
-        Command::Get(args) => run(daemon, request, args, view::get),
-        Command::Wait(args) => run(daemon, request, args, view::wait),
-        Command::Screenshot(args) => run(daemon, request, args, view::screenshot),
-        Command::Ocr(args) => run(daemon, request, args, view::ocr),
-        Command::Logs(args) => run(daemon, request, args, tools::logs),
-        Command::Clipboard(args) => run(daemon, request, args, tools::clipboard),
-        Command::Location(args) => run(daemon, request, args, tools::location),
-        Command::Click(args) => run(daemon, request, args, act::click),
-        Command::Fill(args) => run(daemon, request, args, fill),
-        Command::Type(args) => run(daemon, request, args, type_text),
-        Command::Press(args) => run(daemon, request, args, act::press),
-        Command::Swipe(args) => run(daemon, request, args, act::swipe),
-        Command::Scroll(args) => run(daemon, request, args, act::scroll),
+        Command::Checkpoint(args) => {
+            args.validate()
+                .map_err(|message| Failure::new(code::INVALID_ARGUMENT, message))?;
+            if request.device.as_deref().is_none_or(str::is_empty) || request.force {
+                return Err(Failure::new(
+                    code::INVALID_ARGUMENT,
+                    "checkpoint needs one explicit device and cannot take over a claim",
+                ));
+            }
+            let deadline = checkpoint::deadline(args)?;
+            let args = args.clone();
+            on_target(daemon, request, move |attached, call| {
+                checkpoint::run(attached, call, &args, deadline)
+            })
+            .map(|(success, _)| success)
+        }
+        Command::Open(_)
+        | Command::Link(_)
+        | Command::Snapshot(_)
+        | Command::DiffSnapshot(_)
+        | Command::Get(_)
+        | Command::Wait(_)
+        | Command::Screenshot(_)
+        | Command::Ocr(_)
+        | Command::Logs(_)
+        | Command::Clipboard(_)
+        | Command::Location(_)
+        | Command::Click(_)
+        | Command::Fill(_)
+        | Command::Type(_)
+        | Command::Press(_)
+        | Command::Swipe(_)
+        | Command::Scroll(_) => {
+            let command = request.command.clone();
+            on_target(daemon, request, move |target, call| {
+                target_command(target, call, &command)
+            })
+            .map(|(result, _)| result)
+        }
         // The server answers shutdown itself.
         Command::Shutdown(_) => Err(Failure::new(
             code::UNKNOWN_ACTION,
@@ -95,13 +158,26 @@ pub(crate) fn handle(daemon: &Daemon, request: &Request) -> Outcome {
 #[cfg(test)]
 pub(crate) fn run_on(target: &mut Attached, session: &str, request: &Request) -> Outcome {
     let call = Call {
+        lease: None,
         session: session.to_owned(),
         default_timeout: request.default_timeout.clone(),
     };
-    let input = input_of(&request.command);
-    noting_input(target, &call, input, |target, call| {
-        match &request.command {
-            Command::Close(args) => close_app(target, call, args.keep),
+    match &request.command {
+        Command::Close(args) => close_app(target, &call, args.keep),
+        Command::Checkpoint(args) => {
+            checkpoint::run(target, &call, args, checkpoint::deadline(args)?)
+        }
+        command => target_command(target, &call, command),
+    }
+}
+
+/// Exactly one driver action, against the target already held by the caller.
+fn target_command(target: &mut Attached, call: &Call, command: &Command) -> Outcome {
+    noting_input(
+        target,
+        call,
+        input_of(command),
+        |target, call| match command {
             Command::Open(args) => open(target, call, args),
             Command::Link(args) => link::link(target, call, args),
             Command::Snapshot(args) => view::snapshot(target, call, args),
@@ -119,9 +195,12 @@ pub(crate) fn run_on(target: &mut Attached, session: &str, request: &Request) ->
             Command::Press(args) => act::press(target, call, args),
             Command::Swipe(args) => act::swipe(target, call, args),
             Command::Scroll(args) => act::scroll(target, call, args),
-            other => panic!("{} runs on no target", other.action()),
-        }
-    })
+            _ => Err(Failure::new(
+                code::INVALID_ARGUMENT,
+                "command cannot run inside a target step",
+            )),
+        },
+    )
 }
 
 /// The action of `command` when its input is one whose first effect a
@@ -218,6 +297,7 @@ fn with_dispatched(mut failure: Failure, went_in: bool) -> Failure {
 }
 
 /// What a secret text shows as.
+#[cfg(test)]
 const MASK: &str = "••••••";
 
 /// `outcome` with `secret` taken out of every string it holds, the data, the
@@ -227,27 +307,22 @@ fn redacted(outcome: Outcome, secret: Option<&str>) -> Outcome {
     let Some(secret) = secret.filter(|secret| !secret.is_empty()) else {
         return outcome;
     };
-    fn walk(value: &mut Value, secret: &str) {
-        match value {
-            Value::String(text) => *text = text.replace(secret, MASK),
-            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, secret)),
-            Value::Object(map) => map.values_mut().for_each(|item| walk(item, secret)),
-            _ => {}
-        }
-    }
     match outcome {
         Ok(mut success) => {
-            walk(&mut success.data, secret);
+            ::wire::redact_value(&mut success.data, secret);
             if let Some(written) = &mut success.written {
-                *written = written.replace(secret, MASK);
+                ::wire::redact_text(written, secret);
             }
-            success.warning = success.warning.map(|text| text.replace(secret, MASK));
+            if let Some(s) = &mut success.warning {
+                ::wire::redact_text(s, secret);
+            }
             Ok(success)
         }
         Err(mut failure) => {
-            failure.message = failure.message.replace(secret, MASK);
+            ::wire::redact_text(&mut failure.message, secret);
+            ::wire::redact_code(&mut failure.code, secret);
             if let Some(data) = &mut failure.data {
-                walk(data, secret);
+                ::wire::redact_value(data, secret);
             }
             Err(failure)
         }
@@ -268,23 +343,6 @@ fn type_text(target: &mut Attached, call: &Call, args: &wire::TypeText) -> Outco
         outcome,
         args.secret.then_some(args.text.as_deref()).flatten(),
     )
-}
-
-/// Runs `command` with `args` on the request's target.
-fn run<A: Clone + Send + 'static>(
-    daemon: &Daemon,
-    request: &Request,
-    args: &A,
-    command: OnTarget<A>,
-) -> Outcome {
-    let args = args.clone();
-    let input = input_of(&request.command);
-    on_target(daemon, request, move |attached, call| {
-        noting_input(attached, call, input, |attached, call| {
-            command(attached, call, &args)
-        })
-    })
-    .map(|(success, _)| success)
 }
 
 /// A timeout in milliseconds, at most [`MAX_TIMEOUT`].
@@ -418,6 +476,12 @@ where
         };
         let handle = registry.handle(&target)?;
         let call = Call {
+            lease: (request.after_step.is_some()
+                || matches!(
+                    request.command,
+                    Command::Batch(_) | Command::VerifiedStep(_) | Command::Checkpoint(_)
+                ))
+            .then(|| registry.watch_claim(&target.id)),
             session: request.session.clone(),
             default_timeout,
         };
@@ -703,10 +767,12 @@ fn open(target: &mut Attached, call: &Call, args: &::wire::Open) -> Outcome {
     // which waits for the app's first frame, needs on an emulator short of
     // memory (android-pass-fixes, design D1).
     let launching = Instant::now();
-    let mut retried_after = target
-        .apps
-        .launch(&app, &launch, started + first_wait)?
-        .retried_after;
+    let by = started + first_wait;
+    let by = target
+        .mirror
+        .step_dispatch_fence()?
+        .map_or(by, |cap| cap.min(by));
+    let mut retried_after = target.apps.launch(&app, &launch, by)?.retried_after;
     let launched = Instant::now();
     target.session(session).app = Some(app.clone());
     target.set_app(Some(app.clone()));
@@ -898,6 +964,10 @@ fn in_front(
         Some(total) => started + total,
         None => launching + wait,
     };
+    let launch_deadline = target
+        .mirror
+        .step_dispatch_fence()?
+        .map_or(launch_deadline, |cap| cap.min(launch_deadline));
     let launched = target.apps.launch(app, &again, launch_deadline)?;
     *retried_after = retried_after.or(launched.retried_after);
     let deadline = match explicit {

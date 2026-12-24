@@ -27,6 +27,8 @@
 //! covered is listed with its computed name and value, and wait between
 //! looks while the mirror keeps the replica current.
 
+mod repair;
+
 use std::time::{Duration, Instant};
 
 use mirror::Pattern;
@@ -247,6 +249,7 @@ fn current(
     target: &mut Attached,
     session: &str,
     reference: Ref,
+    purpose: Option<repair::Purpose>,
 ) -> Result<(Ref, Option<Resolved>), Failure> {
     check_seen(target, session, reference)?;
     let stale = match target.mirror.resolve(reference) {
@@ -266,7 +269,19 @@ fn current(
             _ => None,
         };
         let failure = stale_failure(target, stale);
-        return Err(suggesting(target, failure, named.as_deref()));
+        return Err(if let Some(purpose) = purpose {
+            match repair::observe(
+                target,
+                session,
+                repair::Requested::Stale(reference),
+                purpose,
+            ) {
+                Some(advice) => advice.add(failure),
+                None => failure,
+            }
+        } else {
+            suggesting(target, failure, named.as_deref())
+        });
     };
     target.session(session).seen.insert(twin);
     Ok((
@@ -490,7 +505,13 @@ fn find(
     selector: &Selector,
     timeout: Duration,
 ) -> Result<Element, Failure> {
-    find_in(target, session, (selector, Condition::Appear), timeout)
+    find_in(
+        target,
+        session,
+        (selector, Condition::Appear),
+        timeout,
+        None,
+    )
 }
 
 /// The first element that `selector` matches as `condition` looks for it,
@@ -501,6 +522,7 @@ fn find_in(
     session: &str,
     (selector, condition): (&Selector, Condition),
     timeout: Duration,
+    purpose: Option<repair::Purpose>,
 ) -> Result<Element, Failure> {
     match target.mirror.wait(selector, condition, timeout) {
         Ok(outcome) => {
@@ -511,18 +533,34 @@ fn find_in(
             Ok(element)
         }
         Err(MirrorError::WaitTimeout { waited, .. }) => {
+            // Capture previous context before summary replaces it.
+            let advice = purpose.and_then(|purpose| {
+                repair::observe(
+                    target,
+                    session,
+                    repair::Requested::Selector(selector),
+                    purpose,
+                )
+            });
             let summary = summary(target, session)?;
-            Err(suggesting(
-                target,
-                Failure::new(
-                    ELEMENT_NOT_FOUND,
-                    format!(
-                        "no element matches {selector} after {} ms; the screen shows {summary}",
-                        waited.as_millis()
-                    ),
+            let failure = Failure::new(
+                ELEMENT_NOT_FOUND,
+                format!(
+                    "no element matches {selector} after {} ms; the screen shows {summary}",
+                    waited.as_millis()
                 ),
-                selector.identifier.as_deref().or(selector.text.as_deref()),
-            ))
+            );
+            Err(if let Some(advice) = advice {
+                advice.add(failure)
+            } else if purpose.is_none() {
+                suggesting(
+                    target,
+                    failure,
+                    selector.identifier.as_deref().or(selector.text.as_deref()),
+                )
+            } else {
+                failure
+            })
         }
         Err(error) => Err(error.into()),
     }
@@ -872,15 +910,27 @@ pub(crate) fn held(
     target.catch_up()?;
     match aim {
         Aim::Ref(reference) => {
-            let (reference, resolved) = current(target, session, *reference)?;
+            let (reference, resolved) = current(target, session, *reference, None)?;
             Ok((target.mirror.resolve(reference)?, resolved))
         }
-        Aim::Select(selector) => {
-            find_in(target, session, (selector, Condition::Attached), timeout).map(|e| (e, None))
-        }
+        Aim::Select(selector) => find_in(
+            target,
+            session,
+            (selector, Condition::Attached),
+            timeout,
+            None,
+        )
+        .map(|e| (e, None)),
         Aim::Exact(text) => {
             let selector = exact(text);
-            find_in(target, session, (&selector, Condition::Attached), timeout).map(|e| (e, None))
+            find_in(
+                target,
+                session,
+                (&selector, Condition::Attached),
+                timeout,
+                None,
+            )
+            .map(|e| (e, None))
         }
     }
 }
@@ -989,7 +1039,7 @@ pub(crate) fn element(
     target.catch_up()?;
     match aim {
         Aim::Ref(reference) => {
-            let (reference, resolved) = current(target, session, *reference)?;
+            let (reference, resolved) = current(target, session, *reference, None)?;
             Ok((target.mirror.resolve(reference)?, resolved))
         }
         Aim::Select(selector) => find(target, session, selector, timeout).map(|e| (e, None)),
@@ -1016,12 +1066,25 @@ pub(crate) fn action_target(
     target.catch_up()?;
     let (aimed, reference, found) = match aim {
         Aim::Ref(reference) => {
-            let (current, resolved) = current(target, session, *reference)?;
+            let (current, resolved) =
+                current(target, session, *reference, Some(repair::Purpose::Tap))?;
             verify(target, session, *reference, current)?;
             return Ok((Target::Ref(current), Some(current), None, resolved));
         }
-        Aim::Select(selector) => aimed_at(find_held(target, session, selector, timeout)?),
-        Aim::Exact(text) => aimed_at(find_held(target, session, &exact(text), timeout)?),
+        Aim::Select(selector) => aimed_at(find_held(
+            target,
+            session,
+            selector,
+            timeout,
+            repair::Purpose::Tap,
+        )?),
+        Aim::Exact(text) => aimed_at(find_held(
+            target,
+            session,
+            &exact(text),
+            timeout,
+            repair::Purpose::Tap,
+        )?),
     };
     Ok((aimed, reference, found, None))
 }
@@ -1042,8 +1105,15 @@ fn find_held(
     session: &str,
     selector: &Selector,
     timeout: Duration,
+    purpose: repair::Purpose,
 ) -> Result<Element, Failure> {
-    find_in(target, session, (selector, Condition::Attached), timeout)
+    find_in(
+        target,
+        session,
+        (selector, Condition::Attached),
+        timeout,
+        Some(purpose),
+    )
 }
 
 /// Where an action on a found element lands: its ref, which the mirror
@@ -1092,7 +1162,8 @@ pub(crate) fn text_ref(
     target.catch_up()?;
     match aim {
         Aim::Ref(reference) => {
-            let (current, resolved) = current(target, session, *reference)?;
+            let (current, resolved) =
+                current(target, session, *reference, Some(repair::Purpose::Text))?;
             verify(target, session, *reference, current)?;
             Ok((TextTarget::Field(current), resolved))
         }
@@ -1101,7 +1172,13 @@ pub(crate) fn text_ref(
                 .map(|aimed| (aimed, None))
         }
         Aim::Exact(text) => {
-            let element = find_held(target, session, &exact(text), timeout)?;
+            let element = find_held(
+                target,
+                session,
+                &exact(text),
+                timeout,
+                repair::Purpose::Text,
+            )?;
             super::act::within_reach(target, action, &element, given)?;
             let reference = listed_ref(target, &element, &format!("exact text {text:?}"))?;
             Ok((TextTarget::Field(reference), None))
@@ -1117,7 +1194,7 @@ fn selected_text_ref(
     (selector, given, action): (&Selector, &str, &str),
     timeout: Duration,
 ) -> Result<TextTarget, Failure> {
-    let element = find_held(target, session, selector, timeout)?;
+    let element = find_held(target, session, selector, timeout, repair::Purpose::Text)?;
     super::act::within_reach(target, action, &element, given)?;
     let takes_text = matches!(element.role, Role::Textbox | Role::Searchbox);
     if selector.identifier.is_none() || takes_text {

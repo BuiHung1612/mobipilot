@@ -127,8 +127,10 @@ fn the_cli_lines_cover_every_action() {
         .iter()
         .map(|case| case.line["action"].as_str().expect("an action").to_owned())
         .collect();
+    // This internal, MCP-batch-only action is not offered by the CLI.
     let all: BTreeSet<String> = Command::ACTIONS
         .iter()
+        .filter(|action| !matches!(**action, "checkpoint" | "batch" | "verified_step"))
         .map(|action| (*action).to_owned())
         .collect();
     assert_eq!(covered, all);
@@ -137,9 +139,46 @@ fn the_cli_lines_cover_every_action() {
 #[test]
 fn every_action_s_name_reads_as_its_command() {
     for action in Command::ACTIONS {
-        let request = parse(&line(json!({"action": action})));
+        let value = if action == "verified_step" {
+            json!({"action":action,"command":{"action":"snapshot"},"after":{}})
+        } else if action == "batch" {
+            json!({"action":"batch","steps":[],"bail":true,"budgetMs":1000,"notAfterMs":1})
+        } else if action == "checkpoint" {
+            json!({
+                "action": action,
+                "app": "dev.placeholder",
+                "cases": [
+                    {"name":"ready","selector":"#ready","verdict":"pass"},
+                    {"name":"error","selector":"#error","verdict":"fail"}
+                ]
+            })
+        } else {
+            json!({"action": action})
+        };
+        let request = parse(&line(value));
         assert_eq!(request.command.action(), action);
     }
+}
+
+#[test]
+fn checkpoint_round_trips_the_wire_only_cutoff_and_rejects_an_unknown_field() {
+    let mut value = json!({
+        "action":"checkpoint", "device":"a", "session":"test", "app":"dev.placeholder",
+        "trigger":"#search", "notAfterMs":12345, "timeout":2500,
+        "cases":[
+            {"name":"ready","selector":"#ready","verdict":"pass"},
+            {"name":"error","selector":"#error","verdict":"needs_agent"}
+        ],
+        "recovery":{"on":"error","selector":"#retry"}
+    });
+    let request = parse(&line(value.clone()));
+    let Command::Checkpoint(checkpoint) = &request.command else {
+        panic!("incorrect action");
+    };
+    checkpoint.validate().unwrap();
+    assert_eq!(serde_json::to_value(request).unwrap(), value);
+    value["recovery"]["other"] = json!("no");
+    assert!(serde_json::from_value::<Request>(value).is_err());
 }
 
 #[test]
@@ -386,4 +425,80 @@ fn an_action_s_default_parameters_are_those_of_a_request_that_gives_none() {
             "{action}"
         );
     }
+}
+
+#[test]
+fn nested_steps_reject_bad_static_parameters_and_distinguish_read_from_write() {
+    for action in [
+        json!({"action":"open","app":"fixture","env":["BROKEN"]}),
+        json!({"action":"location","position":"94,0"}),
+        json!({"action":"swipe","direction":"diagonal"}),
+        json!({"action":"ocr","level":"slow"}),
+        json!({"action":"ocr","region":"128,2,x,4"}),
+        json!({"action":"link","url":"not a URL"}),
+        json!({"action":"wait","anyText":["a"],"settle":true}),
+        json!({"action":"get","what":"box"}),
+    ] {
+        let s: wire::StepSpec = serde_json::from_value(json!({"command":action})).unwrap();
+        assert!(s.validate().is_err(), "{s:?}");
+    }
+    let lost = wire::StepReply::failed("io_error", "no acknowledgement");
+    for (cmd, expected) in [
+        (json!({"action":"clipboard"}), wire::Dispatch::NotDispatched),
+        (
+            json!({"action":"clipboard","text":"test"}),
+            wire::Dispatch::Unknown,
+        ),
+        (
+            json!({"action":"location","position":"0,0"}),
+            wire::Dispatch::Unknown,
+        ),
+    ] {
+        let command: Command = serde_json::from_value(cmd).unwrap();
+        assert_eq!(
+            wire::StepOutcome::action_receipt(&command, &lost).dispatch,
+            expected
+        );
+    }
+}
+
+#[test]
+fn step_secret_is_removed_from_raw_debug_json_and_embedded_json_including_object_keys() {
+    let secret = "test\"\n\\private";
+    let debug = format!("{secret:?}");
+    let encoded = serde_json::to_string(&secret).unwrap();
+    let double = serde_json::to_string(&encoded).unwrap();
+    let mut r = wire::StepReply::failed(&format!("{debug} err"), format!("{encoded}: {secret}"));
+    r.warning = Some(format!("{double} warning"));
+    r.data = json!({(format!("key:{debug}")):[debug,encoded,double,secret]});
+    r.redact(secret);
+    let output = serde_json::to_string(&r).unwrap();
+    assert!(output.contains("••••••"));
+    assert!(!output.contains("private"), "{output}");
+}
+
+#[test]
+fn packed_native_milestones_require_positive_evidence_and_private_text_cannot_mask_disconnect() {
+    for command in [
+        json!({"action":"open","app":"fixture","wait":true}),
+        json!({"action":"click","target":"@e1","expectTransient":"Saved"}),
+        json!({"action":"link","url":"fixture://orders","waitFor":"#orders"}),
+    ] {
+        let cmd: Command = serde_json::from_value(command).unwrap();
+        let mut out: wire::StepOutcome = serde_json::from_value(json!({
+            "action":{"success":true,"data":{"accepted":true,"linked":"fixture://orders"}},
+            "receipt":{"dispatch":"accepted","verification":"confirmed","observation":"not_requested"},
+            "blocksBatch":false
+        })).unwrap();
+        out.check_evidence(&cmd, &wire::AfterStep::default());
+        assert!(out.blocks_batch);
+        assert_eq!(
+            out.failure.as_ref().unwrap().code.as_deref(),
+            Some("invalid_step_receipt")
+        );
+        assert_eq!(out.receipt.dispatch, wire::Dispatch::Accepted);
+    }
+    let mut lost = wire::StepOutcome::before_dispatch("disconnected", "private: e");
+    lost.redact("e");
+    assert!(lost.disconnected());
 }

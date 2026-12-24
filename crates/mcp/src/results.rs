@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use cli::client::Reply;
 use cli::output;
-use rmcp::model::{CallToolResult, ContentBlock};
+use cli::receipt::{Dispatch, Observation, Receipt, Verification};
+use rmcp::model::{CallToolResult, ContentBlock, MetaObject};
 use serde_json::Value;
 
 /// The result of `action`'s `reply`.
@@ -153,16 +154,35 @@ pub fn structured(mut data: Value) -> Value {
 /// server's `bound`, nor within 5 s of the cancel the server sent then
 /// (design D7): an execution error with the CLI's code for a daemon that
 /// did not answer in time.
-pub fn bound(tool: &str, bound: Duration) -> CallToolResult {
-    let delivery = INPUT
-        .contains(&tool)
-        .then_some(format!("\n⚠ {UNKNOWN_DELIVERY}"))
-        .unwrap_or_default();
-    CallToolResult::error(vec![ContentBlock::text(format!(
-        "✗ {}: {tool} reached the server's bound of {} s and was cancelled{delivery}",
+pub fn bound(tool: &crate::tools::Tool, bound: Duration) -> (CallToolResult, Receipt) {
+    // Sending cancel is not an acknowledgement: a blocked worker may still
+    // execute its current input, and a batch may have applied a prefix.
+    let may_mutate = tool.effect != crate::tools::Effect::Reads;
+    let receipt = Receipt {
+        dispatch: if may_mutate {
+            Dispatch::Unknown
+        } else {
+            Dispatch::NotDispatched
+        },
+        verification: Verification::Unverified,
+        observation: Observation::Unavailable,
+    };
+    let delivery = if may_mutate {
+        "\n⚠ delivery unknown: the operation may already have run or applied part of a batch; inspect the current state before sending more input. Do not replay the request to recover its result."
+    } else {
+        ""
+    };
+    let mut result = CallToolResult::error(vec![ContentBlock::text(format!(
+        "✗ {}: {} reached the server's bound of {} s; cancel was requested but no final reply arrived{delivery}",
         cli::code::DAEMON_TIMEOUT,
+        tool.name,
         bound.as_secs()
-    ))])
+    ))]);
+    result.meta = Some(MetaObject(serde_json::Map::from_iter([
+        ("code".into(), cli::code::DAEMON_TIMEOUT.into()),
+        ("receipt".into(), serde_json::json!(receipt)),
+    ])));
+    (result, receipt)
 }
 
 /// The result of doctor's checks: the report as the CLI prints it, and
@@ -292,6 +312,35 @@ mod tests {
 mod delivery_tests {
     use super::*;
     use cli::client::Failure;
+
+    #[test]
+    fn expiry_without_cancel_acknowledgement_never_claims_a_batch_or_input_did_not_run() {
+        for (name, dispatch) in [
+            ("batch", Dispatch::Unknown),
+            ("click", Dispatch::Unknown),
+            ("type", Dispatch::Unknown),
+            ("clipboard", Dispatch::Unknown),
+            ("location", Dispatch::Unknown),
+            ("close", Dispatch::Unknown),
+            ("snapshot", Dispatch::NotDispatched),
+        ] {
+            let tool = crate::tools::TOOLS.iter().find(|t| t.name == name).unwrap();
+            let (result, receipt) = bound(tool, Duration::from_secs(3));
+            assert_eq!(result.is_error, Some(true));
+            assert_eq!(receipt.dispatch, dispatch);
+            assert_eq!(receipt.verification, Verification::Unverified);
+            assert_eq!(receipt.observation, Observation::Unavailable);
+            let text = text_of(&result);
+            assert!(text.contains("cancel was requested but no final reply arrived"));
+            assert_eq!(
+                text.contains("Do not replay"),
+                dispatch == Dispatch::Unknown
+            );
+            let meta = result.meta.unwrap().0;
+            assert_eq!(meta["code"], "daemon_timeout");
+            assert_eq!(meta["receipt"], serde_json::json!(receipt));
+        }
+    }
 
     #[test]
     fn a_failed_input_says_whether_repeating_it_is_safe() {

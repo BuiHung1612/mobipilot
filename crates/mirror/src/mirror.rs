@@ -340,6 +340,12 @@ pub struct ActionOutcome {
     pub method: Option<TextMethod>,
 }
 
+struct StepScope {
+    deadline: Instant,
+    claim: Option<std::sync::Weak<()>>,
+    generation: u64,
+}
+
 /// One target's live replica.
 pub struct Mirror {
     backend: Backend,
@@ -352,6 +358,8 @@ pub struct Mirror {
     delta: Option<DeltaState>,
     /// The flag whose raising ends the mirror's waits.
     cancel: Option<Arc<AtomicBool>>,
+    /// Worker-side scope checked at injection, after potentially slow selector resolution.
+    step_input: Option<StepScope>,
     /// The region the frame source was last told to leave out of its hash.
     caret: Option<FrameRegion>,
 }
@@ -374,6 +382,7 @@ impl Mirror {
             listed: Vec::new(),
             delta: None,
             cancel: None,
+            step_input: None,
             caret: None,
         }
     }
@@ -392,7 +401,7 @@ impl Mirror {
     /// with a cancel flag, in slices of [`CANCEL_SLICE`], failing once the
     /// flag is up, before the first slice too.
     fn next_item(&mut self, wake: Instant) -> Result<Option<Timed<StreamItem>>, MirrorError> {
-        if self.cancel.is_none() {
+        if self.cancel.is_none() && self.step_input.is_none() {
             return Ok(self.backend.events.next(wake));
         }
         loop {
@@ -403,8 +412,15 @@ impl Mirror {
             {
                 return Err(MirrorError::Cancelled);
             }
-            let slice = wake.min(self.now() + CANCEL_SLICE);
+            let cutoff = self.check_step_dispatch()?;
+            let now = self.now();
+            let slice = cutoff.map_or(CANCEL_SLICE, |by| {
+                by.saturating_duration_since(Instant::now())
+                    .min(CANCEL_SLICE)
+            });
+            let slice = wake.min(now + slice);
             let item = self.backend.events.next(slice);
+            self.check_step_dispatch()?;
             if item.is_some() || slice >= wake {
                 return Ok(item);
             }
@@ -425,8 +441,121 @@ impl Mirror {
     /// first frame that changed after the input, at most the first-frame
     /// wait from it.
     pub fn pump(&mut self) -> Result<(), MirrorError> {
+        self.check_step_dispatch()?;
         self.drain();
         self.refresh()
+    }
+
+    /// Drain pending changes and verify an ordered batch can still use this attachment.
+    pub fn batch_ready(&mut self) -> Result<u64, MirrorError> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Acquire))
+        {
+            return Err(MirrorError::Cancelled);
+        }
+        self.pump()?;
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Acquire))
+        {
+            return Err(MirrorError::Cancelled);
+        }
+        if let Some(reason) = &self.replica.disconnected {
+            return Err(MirrorError::Disconnected(reason.clone()));
+        }
+        Ok(self.replica.generation)
+    }
+
+    /// Install/clear the bounds of the current worker operation. There is only one
+    /// worker per attached target; a worker panic drops the attachment.
+    pub fn step_input_scope(&mut self, scope: Option<(Instant, Option<std::sync::Weak<()>>)>) {
+        self.step_input = scope.map(|(deadline, claim)| StepScope {
+            deadline,
+            claim,
+            generation: self.replica.generation,
+        });
+    }
+
+    /// Check ownership *at* the driver boundary, not just at worker entry.
+    /// A direct driver with a timeout must clamp its own deadline to this one.
+    /// Once a call has entered the OS, its delivery cannot be revoked.
+    pub fn check_step_dispatch(&self) -> Result<Option<Instant>, MirrorError> {
+        let Some(StepScope {
+            deadline,
+            claim,
+            generation,
+        }) = &self.step_input
+        else {
+            return Ok(None);
+        };
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Err(MirrorError::Cancelled);
+        }
+        if let Some(reason) = &self.replica.disconnected {
+            return Err(MirrorError::Disconnected(reason.clone()));
+        }
+        if *generation != self.replica.generation {
+            return Err(protocol::Error::new(
+                "step_scope_lost",
+                "attachment generation changed; no further input allowed",
+            )
+            .into());
+        }
+        if claim.as_ref().is_some_and(|w| w.strong_count() == 0) {
+            return Err(protocol::Error::new(
+                "step_scope_lost",
+                "session lost its claim; no further input allowed",
+            )
+            .into());
+        }
+        if Instant::now() >= *deadline {
+            return Err(protocol::Error::new(
+                "step_expired",
+                "operation deadline elapsed; no further input allowed",
+            )
+            .into());
+        }
+        Ok(Some(*deadline))
+    }
+
+    /// Apply already queued events before authorizing an OS call or accepting
+    /// verification. Do not drain between taking an event and applying it.
+    pub fn step_dispatch_fence(&mut self) -> Result<Option<Instant>, MirrorError> {
+        if self.step_input.is_some() {
+            self.drain();
+        }
+        self.check_step_dispatch()
+    }
+
+    /// Ref generation for a checkpoint's lifetime. A resync invalidates the
+    /// prior observation even if a similarly named marker reappears.
+    pub fn checkpoint_generation(&self) -> u64 {
+        self.replica.generation
+    }
+
+    /// Forces a full tree read for a checkpoint witness before accepting
+    /// an outcome or authorizing its tap. Ordinary snapshots still read
+    /// from the replica; no forced reads are added to the poll loop.
+    pub fn checkpoint_refresh(&mut self) -> Result<(), MirrorError> {
+        self.pump()?;
+        if let Some(reason) = &self.replica.disconnected {
+            return Err(MirrorError::Disconnected(reason.clone()));
+        }
+        self.read(
+            &ReadRequest {
+                windows: None,
+                reason: ReadReason::Events,
+            },
+            self.now(),
+        )?;
+        self.pump()
     }
 
     /// Whether the app says it is working ([`Replica::busy`]): a progress
@@ -1228,6 +1357,27 @@ impl Mirror {
     /// nothing from a read at its first frame, which would put the next read
     /// 200 ms after it.
     pub fn act(&mut self, action: &Action) -> Result<ActionOutcome, MirrorError> {
+        self.act_checked(action, None)
+            .map(|outcome| outcome.expect("an unguarded action has no revision to refuse"))
+    }
+
+    /// Inject only if resolving the target still leaves the verified tree revision.
+    /// A changed revision or expired guard never sends input or reselects a ref.
+    pub fn act_at_revision(
+        &mut self,
+        action: &Action,
+        revision: u64,
+        deadline: Instant,
+        app: &str,
+    ) -> Result<Option<ActionOutcome>, MirrorError> {
+        self.act_checked(action, Some((revision, deadline, app)))
+    }
+
+    fn act_checked(
+        &mut self,
+        action: &Action,
+        guard: Option<(u64, Instant, &str)>,
+    ) -> Result<Option<ActionOutcome>, MirrorError> {
         self.drain();
         if let Some(reason) = &self.replica.disconnected {
             return Err(MirrorError::Disconnected(reason.clone()));
@@ -1285,6 +1435,25 @@ impl Mirror {
                 )
             }
         };
+        if let Some((revision, deadline, app)) = guard {
+            let expected_app = self
+                .replica
+                .windows
+                .iter()
+                .find(|window| {
+                    window.kind == WindowType::APPLICATION && window.owner == Owner::Target
+                })
+                .and_then(|window| window.package.as_deref());
+            if self.revision() != revision
+                || self.now() >= deadline
+                || self.foreground() != Owner::Target
+                || expected_app != Some(app)
+                || self.front_modal().is_some()
+            {
+                return Ok(None);
+            }
+        }
+        self.step_dispatch_fence()?;
         let ack = self.backend.input.perform(&input)?;
         let now = self.now();
         let stroke = match action {
@@ -1300,11 +1469,11 @@ impl Mirror {
             let frames = self.backend.frames.is_some();
             self.replica.note_edit(element, now, frames);
         }
-        Ok(ActionOutcome {
+        Ok(Some(ActionOutcome {
             accepted: ack.accepted,
             at,
             method: ack.method,
-        })
+        }))
     }
 
     /// Waits until neither the tree nor the frames have changed for the

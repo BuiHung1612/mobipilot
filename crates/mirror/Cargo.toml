@@ -18,14 +18,22 @@ name = "mirror"
 bench = false
 
 [dependencies]
+criterion = { version = "0.8.2", default-features = false, optional = true }
 mobipilot-protocol = { version = "0.1.0-alpha.1", path = "../protocol" }
 regex = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode"] }
 
+[features]
+benchmarks = ["dep:criterion"]
+# Scripted targets for fixture drivers and mirror tests; never needed on devices.
+test-support = []
+
 [dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
+# Integration tests and benchmarks use the library as a separate crate.
+mobipilot-mirror = { version = "0.1.0-alpha.1", path = ".", default-features = false, features = ["test-support"] }
 serde_json = "1.0.157"
 
 # The microbenchmarks of the replica, the listings, visibility, deltas, waits and settle (benches/mirror.rs), run by mobipilot-bench micro; criterion's own harness is off.
 [[bench]]
 name = "mirror"
 harness = false
+required-features = ["benchmarks"]

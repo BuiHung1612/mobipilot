@@ -75,6 +75,8 @@ pub mod code {
     pub const CANCELLED: &str = mirror::code::CANCELLED;
     /// `link`: nothing on the target handles the URL.
     pub const NO_HANDLER: &str = "no_handler";
+    /// The OS accepted the URL; no effect or requested destination was observed.
+    pub const LINK_UNCONFIRMED: &str = "link_unconfirmed";
     /// `link --expect-noop`: the link changed the screen.
     pub const UNEXPECTED_CHANGE: &str = "unexpected_change";
     /// `ocr` on a daemon whose host has no OCR engine (only macOS has one).
@@ -154,8 +156,20 @@ fn parse_map(line: &str) -> Result<Request, Failure> {
         )
         .with_id(id));
     }
+    let compound =
+        matches!(action.as_str(), "batch" | "verified_step") || fields.contains_key("afterStep");
     serde_json::from_value(Value::Object(fields)).map_err(|e| {
-        Failure::internal(format!("the request's parameters do not read: {e}")).with_id(id)
+        if compound {
+            // Malformed compound input is rejected before dispatch; serde errors may
+            // include private selectors, text or an embedded field's actual value.
+            Failure::new(
+                code::INVALID_ARGUMENT,
+                "invalid step parameters; nothing was dispatched",
+            )
+            .with_id(id)
+        } else {
+            Failure::internal(format!("the request's parameters do not read: {e}")).with_id(id)
+        }
     })
 }
 

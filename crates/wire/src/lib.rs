@@ -11,9 +11,18 @@
 //! read every action's reply on a fake target with unknown fields refused.
 //! See `README.md`.
 
+mod batch;
+mod checkpoint;
+pub use batch::*;
 mod param;
 pub mod reply;
 mod request;
 
+pub use checkpoint::*;
 pub use param::Param;
 pub use request::*;
+
+mod step;
+pub use step::*;
+mod receipt;
+pub use receipt::*;

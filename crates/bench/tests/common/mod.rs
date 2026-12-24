@@ -250,6 +250,8 @@ pub fn mobipilot() -> PathBuf {
                 "mobipilot",
                 "-p",
                 "mobipilot-daemon",
+                "--features",
+                "mobipilot-daemon/fake-driver",
                 "--bins",
             ])
             .current_dir(env!("CARGO_MANIFEST_DIR"));
