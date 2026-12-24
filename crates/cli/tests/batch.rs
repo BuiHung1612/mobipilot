@@ -188,8 +188,8 @@ fn a_command_that_does_not_parse_is_a_failed_entry_with_a_code() {
         .cli(&[
             "--json",
             "batch",
+            &format!("open {APP}"),
             "frobnicate now",
-            "snapshot -i",
             "fill 'x",
         ])
         .failed();
@@ -197,10 +197,14 @@ fn a_command_that_does_not_parse_is_a_failed_entry_with_a_code() {
     assert_eq!(results[0]["command"], json!(["frobnicate", "now"]));
     assert_eq!(results[0]["success"], false);
     assert_eq!(results[0]["code"], "unknown_command", "{results}");
-    assert_eq!(results[1]["success"], true);
-    assert_eq!(results[2]["success"], false);
+    assert_eq!(results.as_array().unwrap().len(), 2);
+    assert!(
+        on_launcher(&env),
+        "malformed suffix must not dispatch an earlier open"
+    );
+    assert_eq!(results[1]["success"], false);
     assert_eq!(
-        results[2]["code"], "invalid_argument",
+        results[1]["code"], "invalid_argument",
         "an unclosed quote: {results}"
     );
 }
@@ -344,4 +348,34 @@ fn the_last_step_of_a_batch_answers_with_the_screen_s_delta() {
         last.lines().count() > 1,
         "the last step lists the screen: {last}"
     );
+}
+
+#[test]
+fn mixed_device_and_session_steps_never_get_folded_onto_the_first_target() {
+    let env = TestEnv::start("android:A,android:B");
+    let r = env
+        .cli(&[
+            "--json",
+            "batch",
+            &format!("open {APP} --device A --session red"),
+            "snapshot -i --device B --session blue",
+        ])
+        .ok()
+        .json();
+    assert_eq!(r.as_array().unwrap().len(), 2);
+    assert!(
+        r[1]["result"]["snapshot"]
+            .as_str()
+            .unwrap()
+            .contains("launcher-fixture"),
+        "{r}"
+    );
+    let targets = env.cli(&["--json", "status"]).ok().json()["data"]["targets"]
+        .as_array()
+        .unwrap()
+        .clone();
+    for (id, session) in [("A", "red"), ("B", "blue")] {
+        let t = targets.iter().find(|v| v["id"] == id).unwrap();
+        assert_eq!(t["claimedBy"], session);
+    }
 }

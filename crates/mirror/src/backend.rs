@@ -15,7 +15,7 @@
 //! - an [`InputSink`], through which the mirror injects input, so it knows
 //!   when to re-read windows that send no change events;
 //! - a [`Clock`]. The mirror never reads the system clock itself, so tests
-//!   drive time through [`crate::testing`].
+//!   drive time through the `test-support` feature.
 //!
 //! Every call is synchronous: a driver answers from its own threads or
 //! blocks until the device answers. The mirror calls one method at a time.

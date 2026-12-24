@@ -118,7 +118,7 @@ mod watch;
 pub(super) use self::click::click;
 use self::gesture::*;
 pub(super) use self::gesture::{press, scroll, swipe};
-use self::text::hide_keyboard_otherwise;
+use self::text::keyboard_hidden_after_key;
 #[cfg(test)]
 use self::text::*;
 pub(super) use self::text::{fill, keyboard_up, type_text};

@@ -71,7 +71,7 @@ benches/        daemon.rs, the microbenchmarks of design D14 of the microbenchma
                 profiling)
 ```
 
-`cargo bench -p mobipilot-daemon -- --noplot [filter]` runs the benchmarks with
+`cargo bench -p mobipilot-daemon --features benchmarks -- --noplot [filter]` runs the benchmarks with
 criterion's default settings, about 10 s each, after a setup that starts a
 daemon on a fake target, brings it to the Big tab and stops it once the
 socket benchmark is done, then another on a fake Simulator, brought to the
@@ -89,6 +89,8 @@ mobipilot-daemon [--socket-dir <dir>] [--idle-timeout <time>] [--drivers <names>
                     [--emulator-controller <auto|off>]
                     [--fake <targets>] [--fake-latency <time>] [--fake-frame-delay <time>]
 ```
+
+The `--fake*` flags and `MOBIPILOT_FAKE_*` variables below require a daemon built with `--features fake-driver`. Default/release binaries omit the fixtures and reject these settings at startup rather than selecting real devices. Use a private socket directory for fixture runs; flags and environment configure a new daemon, not an existing one.
 
 | Flag | Environment | Default |
 |---|---|---|
@@ -120,9 +122,11 @@ working on one platform builds only that platform and a plain `cargo build`,
 |---|---|---|
 | `android` | the Android driver and, in `build.rs`, the embedded agent jar | `mobipilot-android` (its `build.rs` compiles the emulator's gRPC proto) |
 | `simulator` | the iOS Simulator driver | `mobipilot-simulator` (its `build.rs` builds the in-guest reader with a nested cargo, on macOS) |
-| `ios` | the physical iPhone driver, and the runner whose name fake iPhones report | `mobipilot-ios` (which uses `mobipilot-simulator` without its reader or libjpeg-turbo) and `mobipilot-ios-runner` |
+| `fake-driver` (off by default) | scripted targets and their flags, for tests/benchmarks | enables `mobipilot-mirror/test-support` |
+| `ios` | the physical iPhone driver and its runner identity | `mobipilot-ios` (which uses `mobipilot-simulator` without its reader or libjpeg-turbo) and `mobipilot-ios-runner` |
 
 ```sh
+cargo test --workspace --features mobipilot-daemon/fake-driver  # includes the fake-backed daemon integration tests
 cargo check -p mobipilot-daemon --no-default-features --features android
 cargo build -p mobipilot-daemon --no-default-features --features simulator,ios
 ```
@@ -146,17 +150,16 @@ instead of leaving it out silently:
 - `doctor` lists the missing drivers in `notBuiltIn`, and the CLI's `doctor`
   names them in its `drivers` line and skips their checks as `not built in`.
   `devices` warns `not built in: <drivers>`.
-- Fake targets are part of the library and work in every build, but fake
-  iPhones (`ios-device`) need `ios` and are refused without it. A fake
-  Simulator types no keys without `simulator`, since that rule is the
-  Simulator driver's.
+- Scripted targets need `fake-driver`. Among these, fake physical
+  iPhones (`ios-device`) also need `ios`; Simulator-specific text behavior
+  needs `simulator`. Unit tests can construct scripted targets directly;
+  that does not enable fixture flags in the shipped daemon.
 
-The test suite is written for the default features. Without a platform the
-integration tests that name its crate (`devices`, `real_apps`, `ios_device`)
-are skipped through `required-features`. The unit tests that drive fake
-iPhones or Simulators fail without `ios` and `simulator` (19 of 206 with no
-feature), so a build with fewer features is checked, not tested: `just platforms` runs `cargo check --all-targets` for
-the daemon with no features, each feature and each pair.
+The full fixture suite needs the default platform features plus `fake-driver`
+(see the command above). Cargo omits fixture-only daemon integration targets
+without the opt-in. To test the production boundary explicitly, run
+`cargo test -p mobipilot-daemon --test fake_feature` without that feature.
+A platform-limited build still skips integration tests whose driver is absent.
 
 ## Socket directory
 
@@ -1296,7 +1299,7 @@ if it still runs.
 
 ### The fake driver
 
-`MOBIPILOT_FAKE_TARGETS` (or `--fake`) lists `platform[:id]` entries:
+Build the test daemon with `cargo build -p mobipilot-daemon --features fake-driver`. Use a separate `MOBIPILOT_SOCKET_DIR` for fixtures (and an explicit `MOBIPILOT_DAEMON_BIN` if testing beside an installed CLI). On that daemon, `MOBIPILOT_FAKE_TARGETS` (or `--fake`) lists `platform[:id]` entries:
 `android` alone becomes `emulator-5554`, then `emulator-5556`; `ios` alone
 `FAKE-IOS-1`, then `FAKE-IOS-2`; `ios-device` alone, a physical iPhone's
 stand-in, `FAKE-IOS-DEVICE-1`, then `FAKE-IOS-DEVICE-2`; an Android id not

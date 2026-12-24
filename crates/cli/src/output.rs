@@ -1,5 +1,5 @@
 //! Printing replies as agent-browser does: in JSON mode one line on stdout,
-//! `{"success", "data", "error"}` plus `code` and `warning` when set; in
+//! `{"success", "data", "error"}` plus `code`, `warning` and `receipt` when set; in
 //! human mode the listing or a short confirmation on stdout, and errors and
 //! warnings on stderr marked ✗ and ⚠.
 
@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value};
 
 use crate::client::Reply;
+use crate::receipt::Receipt;
 
 fn error_hint(code: Option<&str>) -> &'static str {
     match code.unwrap_or_default() {
@@ -55,6 +56,10 @@ fn error_hint(code: Option<&str>) -> &'static str {
 
 /// The reply as one JSON line, fields in agent-browser's order.
 pub fn json_line(reply: &Reply) -> String {
+    json_line_with_receipt(reply, None)
+}
+
+pub(crate) fn json_line_with_receipt(reply: &Reply, receipt: Option<Receipt>) -> String {
     let text = |value: &Option<String>| {
         value
             .as_deref()
@@ -78,6 +83,9 @@ pub fn json_line(reply: &Reply) -> String {
             ",\"hint\":{}",
             Value::from(error_hint(reply.code.as_deref()))
         );
+    }
+    if let Some(receipt) = receipt {
+        let _ = write!(line, ",\"receipt\":{}", serde_json::json!(receipt));
     }
     line.push('}');
     line

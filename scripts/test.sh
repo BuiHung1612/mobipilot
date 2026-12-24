@@ -703,6 +703,18 @@ for path in crates/core/src/lib.rs scripts/check.sh justfile Cargo.lock .github/
   platform macos "$path"
   expect "macOS is checked once the shared $path changes" same "$scratch/out.txt" "macos=true"
 done
+for path in crates/bench/src/lib.rs crates/mcp/benches/mcp.rs crates/wire/src/lib.rs \
+  crates/daemon/Cargo.toml .cargo/config.toml Cargo.lock scripts/check-devtools.sh \
+  .github/workflows/benchmarks.yml fixtures/CONTRACT.md; do
+  platform devtools "$path"
+  expect "developer-tool correctness is checked when $path changes" same "$scratch/out.txt" "devtools=true"
+done
+for path in README.md crates/cli/src/output.rs crates/bench/README.md; do
+  platform devtools "$path"
+  expect "developer tools stay out of core checks for $path" same "$scratch/out.txt" "devtools=false"
+done
+classify fixtures/CONTRACT.md
+expect "a changed input contract runs the checks even though it is Markdown" same "$scratch/out.txt" "code=true"
 platform linux agent-ios/x.py crates/core/src/lib.rs
 expect "Linux is checked when a macOS-only and a shared path change together" same "$scratch/out.txt" "linux=true"
 platform linux agent-ios/x.py README.md
@@ -816,7 +828,7 @@ pick nodev "$nodev"
 expect "without a device both teams are viable and the choice is refused" test "$status" = 2
 status=0
 MOBIPILOT_SIGNING_PROFILES="$scratch/sign-nodev/profiles" MOBIPILOT_SIGNING_IDENTITIES="$scratch/sign-nodev/identities.txt" \
-  MOBIPILOT_SIGNING_NOW=2026-12-01T00:00:00 MOBIPILOT_IOS_TEAM= \
+  MOBIPILOT_SIGNING_NOW=2026-12-01T00:00:00 MOBIPILOT_IOS_TEAM="" \
   "$root/agent-ios/signing.py" --device FAKE-IOS-DEVICE-1 > "$scratch/out.txt" 2> "$scratch/err.txt" || status=$?
 expect "--device works like MOBIPILOT_IOS_DEVICE" picked TEAMPLACE2
 
@@ -832,6 +844,52 @@ MOBIPILOT_SIGNING_PROFILES="$scratch/sign-two/profiles" MOBIPILOT_SIGNING_IDENTI
   MOBIPILOT_SIGNING_NOW=2026-12-01T00:00:00 "$root/agent-ios/build.sh" --list > "$scratch/out.txt" 2> "$scratch/err.txt" || status=$?
 expect "build.sh --list lists both candidates and builds nothing" \
   sh -c "test $status = 0 && test \$(grep -c '^team ' '$scratch/out.txt') = 2"
+
+# The release gate must use a genuinely-tested exact commit, including after a macOS-only retry.
+mkdir -p "$scratch/gh"
+cat > "$scratch/gh/gh" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+case "$1" in
+  run) cat "$GATE_DATA/list" ;;
+  api) case "$3" in
+    */runs/7/jobs\?filter=all\&per_page=100) cat "$GATE_DATA/jobs" ;;
+    */runs/8/jobs\?filter=all\&per_page=100) cat "$GATE_DATA/other" ;;
+    *) exit 2 ;;
+  esac ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$scratch/gh/gh"
+gate() { PATH="$scratch/gh:$PATH" GATE_DATA="$scratch/gh" "$root/scripts/require-release-ci.sh" fixture-sha; }
+rejected() { if gate > /dev/null 2>&1; then return 1; else return 0; fi; }
+selection() { printf '[{"databaseId":7,"event":"%s","headSha":"%s"}]\n' "$1" "$2" > "$scratch/gh/list"; }
+job() {
+  printf '{"id":%d,"run_attempt":%d,"name":"%s","conclusion":"%s","steps":[{"name":"Test all product crates, drivers and repo contracts","conclusion":"%s"}]}\n' \
+    "$1" "$2" "$3" "$4" "$5" >> "$scratch/gh/jobs"
+}
+selection push fixture-sha
+job 1 1 Audit success success
+expect "a docs-only successful workflow cannot release" rejected
+job 2 1 Linux success success
+job 3 1 'macOS (Xcode 26)' success skipped
+expect "a nominally-green macOS job with its tests skipped cannot release" rejected
+job 4 2 'macOS (Xcode 26)' success success
+expect "a successful macOS-only rerun reuses the successful Linux and Audit in the same run" gate
+job 5 3 'macOS (Xcode 26)' failure failure
+expect "an older passing macOS attempt cannot mask the latest failure" rejected
+job 6 4 'macOS (Xcode 26)' success success
+selection workflow_dispatch other-sha
+expect "an otherwise complete run on the wrong SHA is rejected" rejected
+selection pull_request fixture-sha
+expect "a passing PR run cannot authorize a release" rejected
+selection workflow_dispatch fixture-sha
+expect "the full dispatch on the exact SHA is accepted" gate
+# Neither run has both platforms: a green macOS in another run must not fill the gap.
+printf '[{"databaseId":7,"event":"push","headSha":"fixture-sha"},{"databaseId":8,"event":"workflow_dispatch","headSha":"fixture-sha"}]\n' > "$scratch/gh/list"
+grep -F '"macOS (Xcode 26)"' "$scratch/gh/jobs" > "$scratch/gh/other"
+job 7 5 'macOS (Xcode 26)' skipped skipped
+expect "complementary partial runs on the same SHA cannot be combined" rejected
 
 if [ "$failures" -gt 0 ]; then
   printf '%s of %s checks failed\n' "$failures" "$checks" >&2

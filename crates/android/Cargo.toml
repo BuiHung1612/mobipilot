@@ -18,6 +18,7 @@ name = "android"
 bench = false
 
 [dependencies]
+criterion = { version = "0.8.2", default-features = false, optional = true }
 jpeg-encoder = "0.7.1"
 mobipilot-mirror = { version = "0.1.0-alpha.1", path = "../mirror" }
 mobipilot-protocol = { version = "0.1.0-alpha.1", path = "../protocol" }
@@ -31,8 +32,10 @@ xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 protoc-bin-vendored = "3.2.0"
 tonic-prost-build = "0.14.6"
 
+[features]
+benchmarks = ["dep:criterion"]
+
 [dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
 miniz_oxide = "0.9.1"
 tokio = { version = "1.53.1", features = ["macros", "net"] }
 
@@ -40,3 +43,4 @@ tokio = { version = "1.53.1", features = ["macros", "net"] }
 [[bench]]
 name = "frames"
 harness = false
+required-features = ["benchmarks"]

@@ -43,9 +43,9 @@ out="$here/out/codec-test"
 jar="$out/codec-test.jar"
 main_class=dev.mobipilot.agent.codec.CodecGoldenTestKt
 # Agent sources the checks of unit-test/ cover; each calls no platform API, so it runs on the host JVM.
-platform_free=("$here/src/dev/mobipilot/agent/KeyboardArea.kt" "$here/src/dev/mobipilot/agent/Stacking.kt" "$here/src/dev/mobipilot/agent/Levels.kt")
+platform_free=("$here/src/dev/mobipilot/agent/KeyboardArea.kt" "$here/src/dev/mobipilot/agent/Stacking.kt" "$here/src/dev/mobipilot/agent/Levels.kt" "$here/src/dev/mobipilot/agent/WindowModal.kt")
 # The checks of unit-test/, one main class each, run on the host JVM.
-unit_classes=(dev.mobipilot.agent.KeyboardAreaTestKt dev.mobipilot.agent.StackingTestKt dev.mobipilot.agent.LevelsTestKt)
+unit_classes=(dev.mobipilot.agent.KeyboardAreaTestKt dev.mobipilot.agent.StackingTestKt dev.mobipilot.agent.LevelsTestKt dev.mobipilot.agent.WindowModalTestKt)
 # Enforced on the device, so a hung run fails instead of stalling the script.
 device_timeout_s=120
 

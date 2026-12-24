@@ -2,6 +2,18 @@
 
 The changes to mobipilot, newest first, by release and, within a release, by OpenSpec change: each change's proposal, design, spec deltas and task records are in `openspec/changes/`, and once it is done in `openspec/changes/archive/`, under a directory dated by its archive. Versions are numbered by Semantic Versioning, and a version's section is the notes of its release on GitHub, which `.github/workflows/release.yml` publishes; the changes since the last release are under Unreleased. The crates are on crates.io from `0.1.0-alpha.1`, published by hand after that release, from a later commit, with the packages' new names.
 
+## 0.1.0-alpha.12 — 2026-12-24
+
+Architecture and reliability update. Locally verified with the host-side test suite and private fake-device fixtures; the new refactor has not yet been revalidated on physical devices. No release-wide latency or RAM improvement is claimed.
+
+- **Unified execution**: CLI and MCP share guarded action and receipt semantics. Verification is scoped to the same worker, claim and attachment generation. Missing or uncertain evidence is not a pass; an input whose delivery is unknown is never replayed.
+- **Daemon-side batch**: eligible same-target steps execute in one request under a bounded worker lease. Explicit guards, cancellation, expiry and lost ownership stop the suffix. Mixed-target and host-side composite operations use the compatibility path; guarded calls require a compatible daemon.
+- **Batch checkpoint**: bounded semantic outcomes and one explicitly declared recovery, with fresh scoped UI evidence. Refusal, ambiguous outcomes and lost acknowledgements stop execution.
+- **Diagnostics**: selector repair suggestions are non-mutating; opt-in terminal trace and failure evidence preserve dispatch/verification distinctions and redact secret input, including escaped values.
+- **Mobile reliability**: distinguish accepted-but-unconfirmed deep links from actual OS refusal; avoid blind iOS keyboard-dismiss taps; correct Android active application window classification at one-pixel display edges.
+- **Lean release and CI**: fake driver is opt-in; benchmark harness and Criterion are excluded from the default product build/test graph but remain separately checked. CLI requests serialize directly, and MCP reuses owned arguments. Release requires verified Linux and macOS product tests on the exact commit.
+- **Dependency maintenance**: imported applicable upstream updates and regenerated notices/skills.
+
 ## 0.1.0-alpha.11 — 2026-12-18
 
 Ideas taken from a read of `Derrors/iphone-control`. Verified on the fake targets and unit tests, and by hand on a real Android phone (Xiaomi, wireless adb) and an iPhone SE (iOS 18.5): the MCP argument check, `delivery unknown`, `--secret` (including the screen listing after it) and the watchdog. **Not exercised on a device: the iPhone HID finger lift** (an error path).

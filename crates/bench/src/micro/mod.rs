@@ -69,6 +69,32 @@ pub const CARGO_BENCH: [&str; 12] = [
     "mcp",
 ];
 
+/// A/B drives both checkouts with this harness. New refs opt into benchmark
+/// dependencies; older refs may expose only fake-driver, or no feature at all.
+pub fn bench_args(root: &Path) -> impl Iterator<Item = &'static str> {
+    let manifest = fs::read_to_string(root.join("crates/daemon/Cargo.toml")).unwrap_or_default();
+    let mut features = false;
+    let mut opt_in = None;
+    for line in manifest.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.starts_with('[') {
+            features = line == "[features]";
+        } else if features && let Some((key, _)) = line.split_once('=') {
+            match key.trim() {
+                "benchmarks" => {
+                    opt_in = Some("benchmarks");
+                    break;
+                }
+                "fake-driver" => opt_in = Some("mobipilot-daemon/fake-driver"),
+                _ => {}
+            }
+        }
+    }
+    CARGO_BENCH
+        .into_iter()
+        .chain(opt_in.into_iter().flat_map(|f| ["--features", f]))
+}
+
 /// criterion's flags after `--`: no plots. Its default sample settings
 /// apply (design D13), and it writes `estimates.json` and `sample.json` for
 /// every benchmark it measures.
@@ -172,8 +198,7 @@ impl CargoBench {
     /// Builds every suite without running it: [`CARGO_BENCH`] and
     /// `--no-run`, cargo's output going straight through.
     pub fn build(&self) -> Result<(), String> {
-        let args: Vec<String> = CARGO_BENCH
-            .into_iter()
+        let args: Vec<String> = bench_args(&self.root)
             .chain(["--no-run"])
             .map(str::to_owned)
             .collect();
@@ -194,13 +219,12 @@ impl CargoBench {
 
     /// The arguments for `filter`: [`CARGO_BENCH`], `--`, [`CRITERION_FLAGS`]
     /// and the filter, if any.
-    pub fn args(filter: Option<&str>) -> Vec<String> {
-        CARGO_BENCH
-            .into_iter()
+    pub fn args(&self, filter: Option<&str>) -> Vec<String> {
+        bench_args(&self.root)
             .chain(["--"])
             .chain(CRITERION_FLAGS)
-            .chain(filter)
             .map(str::to_owned)
+            .chain(filter.map(str::to_owned))
             .collect()
     }
 }
@@ -209,7 +233,7 @@ impl Suites for CargoBench {
     fn run(&mut self, criterion_home: &Path, filter: Option<&str>) -> Result<String, String> {
         let program = self.program.display().to_string();
         let mut child = self
-            .command(&CargoBench::args(filter))
+            .command(&self.args(filter))
             .env("CRITERION_HOME", criterion_home)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

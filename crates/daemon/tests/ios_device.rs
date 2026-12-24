@@ -4,6 +4,8 @@
 //! the `ios` driver, which tells `doctor` the runner bundle an attach
 //! installs and fills the compatibility table with the device's rows.
 
+#![cfg(any(feature = "fake-driver", target_os = "macos"))]
+
 mod support;
 
 use serde_json::{Value, json};
@@ -11,6 +13,7 @@ use support::Daemon;
 
 /// The entry `status` gives the target `id`.
 #[track_caller]
+#[cfg(feature = "fake-driver")]
 fn target(status: &Value, id: &str) -> Value {
     status["data"]["targets"]
         .as_array()
@@ -21,6 +24,7 @@ fn target(status: &Value, id: &str) -> Value {
 
 /// Spec `ios-device-driver`, "Ready device listed", on the fake: `devices`
 /// lists the iPhone in the `ios-device` class, ready, with its iOS.
+#[cfg(feature = "fake-driver")]
 #[test]
 fn devices_lists_a_fake_iphone_in_the_ios_device_class() {
     let daemon = Daemon::start("ios-device,ios");
@@ -46,6 +50,7 @@ fn devices_lists_a_fake_iphone_in_the_ios_device_class() {
 /// Spec `ios-device-driver`, "Runner stays up", on the fake: once attached,
 /// `status` names the iPhone's input path, its frames and its runner, with
 /// the runner's version and restarts.
+#[cfg(feature = "fake-driver")]
 #[test]
 fn status_names_a_fake_iphones_input_frames_and_runner() {
     let daemon = Daemon::start("ios-device");

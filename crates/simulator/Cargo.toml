@@ -21,6 +21,7 @@ bench = false
 # conversion into it, which the host translator shares. build.rs builds the
 # reader's binary for the Simulator (README.md, Building).
 [dependencies]
+criterion = { version = "0.8.2", default-features = false, optional = true }
 mobipilot-protocol = { version = "0.1.0-alpha.1", path = "../protocol" }
 mobipilot-simulator-reader = { version = "0.1.0-alpha.1", path = "reader" }
 plist = "1.10.1"
@@ -44,6 +45,7 @@ turbojpeg = { version = "1.5.1", default-features = false, optional = true }
 # `--no-default-features --features jpeg-encoder,reader` on a host without
 # libjpeg-turbo. With both, jpeg-encoder takes over if turbojpeg cannot start.
 [features]
+benchmarks = ["dep:criterion"]
 default = ["turbojpeg", "reader"]
 turbojpeg = ["dep:turbojpeg"]
 jpeg-encoder = ["dep:jpeg-encoder"]
@@ -58,10 +60,10 @@ reader = []
 fault-injection = []
 
 [dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
 mobipilot-simulator = { path = ".", default-features = false, features = ["fault-injection"] }
 
 # The microbenchmarks of the frame pipeline (benches/frames.rs), run by mobipilot-bench micro; criterion's own harness is off.
 [[bench]]
 name = "frames"
 harness = false
+required-features = ["benchmarks"]

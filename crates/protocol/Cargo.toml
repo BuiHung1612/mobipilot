@@ -18,12 +18,14 @@ name = "protocol"
 bench = false
 
 [dependencies]
+criterion = { version = "0.8.2", default-features = false, optional = true }
 minicbor = { version = "2.3.0", features = ["std", "derive"] }
 
-[dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
+[features]
+benchmarks = ["dep:criterion"]
 
 # The microbenchmarks of the codec and the framing (benches/codec.rs), run by mobipilot-bench micro; criterion's own harness is off.
 [[bench]]
 name = "codec"
 harness = false
+required-features = ["benchmarks"]

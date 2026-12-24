@@ -96,6 +96,7 @@ pub fn build(command: &Command, cwd: &Path) -> Result<wire::Command, Failure> {
             app: link.app.clone(),
             no_confirm: link.no_confirm,
             expect_noop: link.expect_noop,
+            wait_for: link.wait_for.clone(),
             tree_only: link.tree_only,
             timeout: link.timeout.into(),
         }),
@@ -389,7 +390,8 @@ pub fn bare(command: wire::Command, session: &str, id: String) -> wire::Request 
     request
 }
 
-/// The JSON object `request` goes out as.
+/// A dynamic view for callers that explicitly need to inspect fields.
+/// CLI/MCP transport sends the typed request directly instead.
 pub fn line(request: &wire::Request) -> Map<String, Value> {
     match serde_json::to_value(request) {
         Ok(Value::Object(line)) => line,

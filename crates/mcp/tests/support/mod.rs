@@ -68,6 +68,8 @@ pub fn daemon_bin() -> PathBuf {
                 "--quiet",
                 "-p",
                 "mobipilot-daemon",
+                "--features",
+                "fake-driver",
                 "--bin",
                 "mobipilot-daemon",
             ])
@@ -405,7 +407,12 @@ impl Raw {
     /// Starts a server with `args` on its command line and opens it with
     /// `server/discover`.
     pub fn spawn_with(env: &TestEnv, args: &[&str]) -> Raw {
-        let mut raw = Raw::start_with(env, args);
+        Raw::spawn_with_env(env, args, &[])
+    }
+
+    /// Starts and discovers a server with these additional variables.
+    pub fn spawn_with_env(env: &TestEnv, args: &[&str], vars: &[(&str, &str)]) -> Raw {
+        let mut raw = Raw::start_with_env(env, args, vars);
         let discovered = raw.request("server/discover", json!({}));
         assert!(
             discovered.get("result").is_some(),
@@ -423,8 +430,13 @@ impl Raw {
     /// Starts a server with `args` on its command line and sends it
     /// nothing.
     pub fn start_with(env: &TestEnv, args: &[&str]) -> Raw {
+        Raw::start_with_env(env, args, &[])
+    }
+
+    fn start_with_env(env: &TestEnv, args: &[&str], vars: &[(&str, &str)]) -> Raw {
         let mut child = env
             .server_command_with(args)
+            .envs(vars.iter().copied())
             .spawn()
             .expect("the server starts");
         let stdin = child.stdin.take();

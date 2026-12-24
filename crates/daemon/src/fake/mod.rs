@@ -70,6 +70,12 @@
 //! (`reports/10.3-physical-android.md`, finding 4).
 
 mod app;
+#[cfg(feature = "fake-driver")]
+mod options;
+#[cfg(feature = "fake-driver")]
+pub(crate) use options::Args;
+#[cfg(feature = "fake-driver")]
+pub use options::Options;
 mod realtime;
 mod tree;
 

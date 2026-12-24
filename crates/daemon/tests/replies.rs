@@ -575,3 +575,98 @@ fn a_new_simulator_is_refused_at_the_limit_with_the_ways_to_free_one() {
         "{refused}"
     );
 }
+
+#[test]
+fn verified_step_observes_actual_navigation_on_the_worker_and_keeps_the_original_input_receipt() {
+    let daemon = Daemon::start("android:emulator-5554");
+    assert_eq!(
+        daemon.request(json!({"action":"open","app":APP}))["success"],
+        true
+    );
+    let request = |tab: &str, expected: &str| {
+        json!({
+            "action":"verified_step","command":{"action":"click","target":tab},
+            "after":{"expect":{"text":expected,"gone":false,"timeoutMs":100},"observe":"full"}
+        })
+    };
+    let good = daemon.request(request("#tab-list", "Row 1"));
+    let good = &good["data"]["stepResultV1"];
+    assert_eq!(good["action"]["success"], true, "{good}");
+    assert_eq!(
+        good["receipt"],
+        json!({"dispatch":"accepted","verification":"confirmed","observation":"available"}),
+        "{good}"
+    );
+    assert!(
+        good["screen"]["data"]["snapshot"]
+            .as_str()
+            .unwrap()
+            .contains("Row 1")
+    );
+    let bad = daemon.request(request("#tab-login", "absent-fixture-title"));
+    let bad = &bad["data"]["stepResultV1"];
+    assert_eq!(bad["action"]["success"], true, "{bad}");
+    assert_eq!(bad["receipt"]["dispatch"], "accepted", "{bad}");
+    assert_eq!(bad["receipt"]["verification"], "unmet", "{bad}");
+    assert_eq!(bad["failure"]["code"], "expectation_failed", "{bad}");
+    assert_eq!(bad["blocksBatch"], true, "{bad}");
+}
+
+#[test]
+fn verified_step_rejects_expired_or_malformed_operations_before_input() {
+    let daemon = Daemon::start("android:emulator-5554");
+    assert_eq!(
+        daemon.request(json!({"action":"open","app":APP}))["success"],
+        true
+    );
+    let expired=daemon.request(json!({"action":"verified_step","command":{"action":"click","target":"#tab-list"},"after":{"notAfterMs":1}}));
+    let expired = &expired["data"]["stepResultV1"];
+    assert_eq!(
+        expired["receipt"]["dispatch"], "not_dispatched",
+        "{expired}"
+    );
+    assert!(!expired["action"]["success"].as_bool().unwrap());
+    for command in [
+        json!({"action":"click","target":"#tab-list","expectTransient":72}),
+        json!({"action":"click","target":"#tab-list","device":"other"}),
+        json!({"action":"checkpoint"}),
+        json!({"action":"batch"}),
+    ] {
+        let invalid = daemon.request(json!({"action":"verified_step","command":command}));
+        assert_eq!(invalid["success"], false, "{invalid}");
+    }
+    assert_eq!(
+        daemon.request(json!({"action":"wait","text":"Signed out","timeout":100}))["success"],
+        true
+    );
+}
+
+#[test]
+fn verified_step_native_wait_cannot_outlive_the_workers_deadline_or_claim_success_for_short_sleep()
+{
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    let daemon = Daemon::start("android:emulator-5554");
+    assert_eq!(
+        daemon.request(json!({"action":"open","app":APP}))["success"],
+        true
+    );
+    let deadline = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap()
+        + Duration::from_millis(100))
+    .as_millis() as u64;
+    let started = Instant::now();
+    let r=daemon.request(json!({"action":"verified_step","command":{"action":"wait","ms":4000},"after":{"notAfterMs":deadline}}));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "full native wait consumed the worker: {r}"
+    );
+    let out = &r["data"]["stepResultV1"];
+    assert!(
+        out["action"]["success"] == false || out["failure"]["success"] == false,
+        "{r}"
+    );
+    assert_eq!(out["blocksBatch"], true, "{r}");
+    assert_eq!(
+        daemon.request(json!({"action":"wait","text":"Signed out","timeout":100}))["success"],
+        true
+    );
+}

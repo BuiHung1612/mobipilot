@@ -17,7 +17,6 @@ use mirror::backend::Backend;
 use serde_json::{Map, Value};
 
 use crate::devices;
-use crate::fake::{FakeDriver, Typing};
 
 /// A driver's failure: a stable code, a message and a retryable flag.
 pub type DriverError = protocol::Error;
@@ -403,8 +402,8 @@ pub trait AppControl: Send {
     /// Delivers `url` to the target, to `app` when one is named, as a deep
     /// link: the app that registered it opens, a launch or a screen of an
     /// app that runs. Fails with `no_handler` when the target says nothing
-    /// handles it; an iOS Simulator may say nothing at all, which `link`
-    /// reads from the screen. `deadline` is as for [`AppControl::launch`].
+    /// handles it. Acceptance with no visible effect is not evidence that a
+    /// handler is missing. `deadline` is as for [`AppControl::launch`].
     fn open_url(
         &mut self,
         url: &str,
@@ -538,6 +537,7 @@ impl EmulatorController {
 /// emulator, with a line saying where input and frames go when it is off.
 /// Here, not in the Android driver, because fake emulators report it too in
 /// a daemon built without that driver.
+#[cfg(any(feature = "android", feature = "fake-driver", test))]
 pub(crate) fn report_controller(
     report: &mut TargetReport,
     setting: EmulatorController,
@@ -561,27 +561,9 @@ pub(crate) fn report_controller(
 /// Which drivers a daemon registers, and where they keep what outlives it.
 #[derive(Clone, Copy, Debug)]
 pub struct Registration<'a> {
-    /// Fake targets, as `MOBIPILOT_FAKE_TARGETS` lists them.
-    pub fake: Option<&'a str>,
-    /// How long fake targets take to show a change.
-    pub fake_latency: Duration,
-    /// How long after the attach fake targets' frame streams start.
-    pub fake_frame_delay: Duration,
-    /// How long fake targets' fixture apps show their launch splash.
-    pub fake_splash: Duration,
-    /// How long after they start fake targets' input sessions activate.
-    pub fake_activation: Duration,
-    /// How long detaching a fake target takes.
-    pub fake_stop: Duration,
-    /// The longest quiet window a settle wait on a fake target uses; zero
-    /// leaves the wait's own.
-    pub fake_quiet: Duration,
-    /// Whether fake targets' lists glide on after a stroke whose finger
-    /// lifts moving.
-    pub fake_fling: bool,
-    /// How fake targets' fields take text whose method the target may
-    /// choose.
-    pub fake_typing: Typing,
+    /// Fixture configuration. Production daemons have no such driver.
+    #[cfg(feature = "fake-driver")]
+    pub fake: &'a crate::fake::Options,
     /// Device drivers by name, as `MOBIPILOT_DRIVERS` lists them; see
     /// [`device_drivers`].
     pub drivers: Option<&'a str>,
@@ -601,40 +583,29 @@ pub struct Registration<'a> {
 /// `drivers` names `ios`, each put behind the mirror's backend traits in
 /// [`crate::devices`], the Simulator and iPhone drivers also filling
 /// `doctor`'s Xcode compatibility table through [`Driver::compatibility`].
-/// Fake targets
-/// stand in for them: when `fake` names any, only the fake driver serves,
-/// showing every change `fake_latency` after its cause, its frames from
-/// `fake_frame_delay` after the attach, its fixture apps' launch splash for
-/// `fake_splash`, its input `fake_activation` after its session starts,
-/// taking `fake_stop` to detach and, with `fake_fling`, its list gliding on
-/// after a stroke that lifts moving, its fields taking text as `fake_typing`
-/// says, unless `drivers` names device drivers too.
+/// When built with `fake-driver`, explicitly selecting a scripted target
+/// disables the default real drivers unless `drivers` separately names them.
 /// With `emulator_controller` off, the Android driver leaves every
 /// emulator's controller unused and fake emulators come without a frame
 /// source.
 pub fn registered(registration: &Registration<'_>) -> Result<Vec<Arc<dyn Driver>>, String> {
-    let fake = registration.fake.filter(|spec| !spec.trim().is_empty());
+    #[cfg(feature = "fake-driver")]
+    let fake = registration.fake.driver(registration.emulator_controller)?;
+    #[cfg(feature = "fake-driver")]
+    let fixture_selected = fake.is_some();
+    #[cfg(not(feature = "fake-driver"))]
+    let fixture_selected = false;
     let mut drivers: Vec<Arc<dyn Driver>> = Vec::new();
-    for name in device_drivers(registration.drivers, fake.is_some())? {
+    for name in device_drivers(registration.drivers, fixture_selected)? {
         drivers.push(devices::driver(
             name,
             registration.state_dir,
             registration.emulator_controller,
         )?);
     }
-    if let Some(spec) = fake {
-        drivers.push(Arc::new(
-            FakeDriver::parse(spec)?
-                .with_latency(registration.fake_latency)
-                .with_frame_delay(registration.fake_frame_delay)
-                .with_splash(registration.fake_splash)
-                .with_activation(registration.fake_activation)
-                .with_stop(registration.fake_stop)
-                .with_quiet(registration.fake_quiet)
-                .with_fling(registration.fake_fling)
-                .with_typing(registration.fake_typing)
-                .with_emulator_controller(registration.emulator_controller),
-        ));
+    #[cfg(feature = "fake-driver")]
+    if let Some(driver) = fake {
+        drivers.push(Arc::new(driver));
     }
     Ok(drivers)
 }
@@ -819,20 +790,16 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "fake-driver")]
     #[test]
     fn registration_puts_device_drivers_before_the_fake_one() {
         let dir = std::env::temp_dir().join(format!("daemon-registration-{}", std::process::id()));
         let names = |fake: Option<&str>, drivers: Option<&str>| -> Vec<String> {
             registered(&Registration {
-                fake,
-                fake_latency: Duration::ZERO,
-                fake_frame_delay: Duration::ZERO,
-                fake_splash: Duration::ZERO,
-                fake_activation: Duration::ZERO,
-                fake_stop: Duration::ZERO,
-                fake_quiet: Duration::ZERO,
-                fake_fling: false,
-                fake_typing: Typing::Whole,
+                fake: &crate::fake::Options {
+                    targets: fake.map(str::to_owned),
+                    ..Default::default()
+                },
                 drivers,
                 state_dir: &dir,
                 emulator_controller: EmulatorController::Auto,

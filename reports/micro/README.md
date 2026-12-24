@@ -8,7 +8,7 @@
 just micro                                # every suite on a quiet host, compared with baseline.json
 just micro --wait 60                      # wait up to an hour for the host to go quiet first
 just micro --filter mirror/snapshot       # the ids a filter matches, compared with their baseline entries
-cargo bench -p mirror -- --noplot pump    # one suite alone, criterion's own output and comparison
+cargo bench -p mobipilot-mirror --features benchmarks -- --noplot pump    # one suite alone, criterion's own output and comparison
 ```
 
 `micro` measures only on a quiet host: a 1-minute load average under 4 and no build, emulator or Simulator process above 5% of a core. A busy host is refused with exit status 2, or waited out with `--wait`, and the load averages go into every report, so a number from a busy host is never recorded. A run takes about ten seconds per benchmark at criterion's default sample settings, which the regression threshold was measured with (spike S8, `docs/spikes/s8-bench-harness.md`), plus the build the first time; `cargo bench --workspace --bench codec --bench mirror --bench daemon --bench frames --bench mcp --no-run` builds the suites beforehand.

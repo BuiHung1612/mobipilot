@@ -23,6 +23,7 @@ bench = false
 workspace = true
 
 [dependencies]
+criterion = { version = "0.8.2", default-features = false, optional = true }
 base64 = "0.23.1"
 libc = "0.2"
 mobipilot-android = { version = "0.1.0-alpha.1", path = "../android", optional = true }
@@ -47,10 +48,13 @@ objc2-foundation = "0.3.2"
 # daemon built without a platform registers no driver for it and says so
 # (README.md, Features).
 [features]
+benchmarks = ["dep:criterion", "fake-driver"]
 default = ["android", "ios", "simulator"]
+# Scripted devices and their fixtures/CLI flags are only for tests and benchmarks.
+fake-driver = ["mobipilot-mirror/test-support"]
 # The Android driver, and the agent's jar that build.rs embeds.
 android = ["dep:mobipilot-android"]
-# The physical iPhone driver and the runner whose name the fake iPhones report.
+# The physical iPhone driver and its required runner identity/version.
 ios = ["dep:mobipilot-ios", "dep:mobipilot-ios-runner"]
 # The iOS Simulator driver.
 simulator = ["dep:mobipilot-simulator"]
@@ -72,11 +76,74 @@ required-features = ["android", "simulator"]
 name = "ios_device"
 required-features = ["ios"]
 
+# Do not build empty fixture-test binaries when testing a production-only daemon.
+[[test]]
+name = "arguments"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "batch_worker"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "bench_inputs"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "cancel"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "catch_up"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "changes"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "claims"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "controller"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "drivers"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "idle"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "lifecycle"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "open_wait"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "replies"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "screen"
+required-features = ["fake-driver"]
+
+[[test]]
+name = "screenshots"
+required-features = ["fake-driver"]
+
 [dev-dependencies]
-criterion = { version = "0.8.2", default-features = false }
+# Unit tests can construct fake targets without enabling that driver in a binary.
+mobipilot-mirror = { version = "0.1.0-alpha.1", path = "../mirror", features = ["test-support"] }
 jpeg-encoder = "0.7.1"
 
 # The microbenchmarks of the JSON wire and a snapshot through the socket of a daemon on a fake target (benches/daemon.rs), run by mobipilot-bench micro; criterion's own harness is off.
 [[bench]]
 name = "daemon"
 harness = false
+required-features = ["benchmarks"]

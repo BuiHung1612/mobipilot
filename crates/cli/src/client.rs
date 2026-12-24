@@ -1,7 +1,8 @@
 //! Talking to the daemon as agent-browser's CLI talks to its own: a fresh
 //! connection to the Unix socket per request, one JSON line out, one back,
-//! up to five attempts on transient errors with 200 ms times the attempt
-//! between them, and a read timeout of 30 s or the command's own timeout
+//! up to five attempts on transient errors before a send (or for reads),
+//! with 200 ms times the attempt between them, and a read timeout of 30 s
+//! or the command's own timeout
 //! plus 10 s, whichever is longer, so waits report their own timeout.
 //!
 //! The first command starts the daemon. Before each request the CLI reads
@@ -23,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::code::{DAEMON_TIMEOUT, DAEMON_UNAVAILABLE};
@@ -98,6 +100,14 @@ pub enum Data {
     WithoutRefs,
 }
 
+/// The opt-in reply shape; only these protocol-defined paths can omit a refs map.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Plain,
+    Step,
+    Batch,
+}
+
 /// A daemon reply, agent-browser's envelope.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply {
@@ -110,9 +120,13 @@ pub struct Reply {
 
 impl Reply {
     fn parse(line: &str, data: Data) -> Option<Reply> {
+        Self::parse_wire(line, data, Layout::Plain)
+    }
+
+    fn parse_wire(line: &str, data: Data, layout: Layout) -> Option<Reply> {
         let parsed = match data {
             Data::Whole => serde_json::from_str::<Value>(line).ok()?,
-            Data::WithoutRefs => serde_json::from_str::<lean::Lean>(line).ok()?.0,
+            Data::WithoutRefs => lean::value(line, layout)?,
         };
         let Value::Object(mut reply) = parsed else {
             return None;
@@ -170,17 +184,148 @@ fn waits_by_default(request: &Map<String, Value>) -> bool {
 /// physical iPhone attaches it first, which took over 30 s over Wi-Fi, and
 /// the command waits for that.
 fn read_timeout(request: &Map<String, Value>) -> Duration {
-    let own = ["timeout", "ms", "defaultTimeout"]
-        .iter()
-        .filter_map(|key| request.get(*key).and_then(Value::as_u64))
-        .max()
-        .map(Duration::from_millis);
-    let own = match own {
-        Some(own) => own,
-        None if waits_by_default(request) => MAX_TIMEOUT,
-        None => Duration::ZERO,
+    let action = request.get("action").and_then(Value::as_str);
+    let (command, after) = match action {
+        Some("verified_step") => (
+            request
+                .get("command")
+                .and_then(Value::as_object)
+                .unwrap_or(request),
+            request.get("after"),
+        ),
+        _ => (request, request.get("afterStep")),
     };
-    (own + READ_MARGIN).max(READ_FLOOR)
+    let ms = |key| command.get(key).and_then(Value::as_u64);
+    let budget = if action == Some("batch") {
+        ms("budgetMs")
+    } else {
+        None
+    };
+    let guard_ms = after
+        .and_then(|step| step.pointer("/expect/timeoutMs"))
+        .and_then(Value::as_u64);
+    transport_timeout(
+        ms("timeout")
+            .max(ms("ms"))
+            .max(request.get("defaultTimeout").and_then(Value::as_u64))
+            .max(budget),
+        waits_by_default(command),
+        guard_ms,
+    )
+}
+
+fn transport_timeout(ms: Option<u64>, waits: bool, guard_ms: Option<u64>) -> Duration {
+    let action =
+        ms.map(Duration::from_millis)
+            .unwrap_or(if waits { MAX_TIMEOUT } else { Duration::ZERO });
+    action
+        .saturating_add(Duration::from_millis(guard_ms.unwrap_or_default()))
+        .saturating_add(READ_MARGIN)
+        .max(READ_FLOOR)
+}
+
+/// Derive the same transport policy without materializing the typed CLI request as a map.
+pub(crate) fn typed_timeout(request: &wire::Request) -> Duration {
+    use wire::Command::*;
+    let ms = |p: &wire::Param<Option<u64>>| match p {
+        wire::Param::Valid(v) => *v,
+        wire::Param::Invalid(raw) => raw.as_u64(),
+    };
+    let selector =
+        |target: Option<&str>| target.is_some_and(|t| !crate::request::looks_like_ref(t));
+    let needed = |target: &str| !target.is_empty() && selector(Some(target));
+    let (command, after) = match &request.command {
+        VerifiedStep(spec) => (spec.command.as_ref(), Some(&spec.after)),
+        command => (command, request.after_step.as_ref()),
+    };
+    let (own, waits) = match command {
+        SetTimeout(p) => (ms(&p.ms), false),
+        Open(p) => (ms(&p.timeout), true),
+        Link(p) => (ms(&p.timeout), false),
+        Get(p) => (ms(&p.timeout), needed(&p.target)),
+        Wait(p) => (ms(&p.timeout).max(ms(&p.ms)), !p.settle),
+        Click(p) => (ms(&p.timeout), selector(p.target.as_deref())),
+        Fill(p) => (ms(&p.timeout), needed(&p.target)),
+        Type(p) => (ms(&p.timeout), selector(p.target.as_deref())),
+        Scroll(p) => (
+            ms(&p.timeout),
+            p.until.is_some() || selector(p.target.as_deref()),
+        ),
+        Checkpoint(p) => (Some(p.timeout), false),
+        Batch(p) => (Some(p.budget_ms), false),
+        _ => (None, false),
+    };
+    let guard_ms = after.and_then(|p| p.expect.as_ref()).map(|p| p.timeout_ms);
+    transport_timeout(own.max(ms(&request.default_timeout)), waits, guard_ms)
+}
+
+/// One serialized NDJSON frame for all pre-send reconnect attempts. The metadata is
+/// local only; the daemon still receives the original envelope and action fields.
+struct Frame<'a> {
+    line: String,
+    action: &'a str,
+    timeout: Duration,
+    with_step: bool,
+}
+
+fn encode_line(request: &impl Serialize) -> Result<String, Failure> {
+    let mut line = serde_json::to_string(request).map_err(|e| {
+        Failure::new(
+            crate::code::INVALID_ARGUMENT,
+            format!("cannot encode daemon request: {e}"),
+        )
+    })?;
+    line.push('\n');
+    Ok(line)
+}
+
+impl<'a> Frame<'a> {
+    fn raw(request: &'a Map<String, Value>) -> Result<Self, Failure> {
+        Ok(Self {
+            line: encode_line(request)?,
+            action: request.get("action").and_then(Value::as_str).unwrap_or(""),
+            timeout: read_timeout(request),
+            with_step: request.get("afterStep").is_some_and(|v| !v.is_null()),
+        })
+    }
+
+    fn typed(request: &wire::Request) -> Result<Frame<'static>, Failure> {
+        Ok(Frame {
+            line: encode_line(request)?,
+            action: request.command.action(),
+            timeout: typed_timeout(request),
+            with_step: request.after_step.is_some(),
+        })
+    }
+
+    fn layout(&self) -> Layout {
+        if self.action == "batch" {
+            Layout::Batch
+        } else if self.with_step || self.action == "verified_step" {
+            Layout::Step
+        } else {
+            Layout::Plain
+        }
+    }
+
+    fn may_replay_read(&self) -> bool {
+        // Known reads only; an opt-in step, whole batch or unknown action never replays.
+        !self.with_step
+            && matches!(
+                self.action,
+                "status"
+                    | "devices"
+                    | "doctor"
+                    | "capabilities"
+                    | "snapshot"
+                    | "diff_snapshot"
+                    | "get"
+                    | "wait"
+                    | "screenshot"
+                    | "ocr"
+                    | "logs"
+            )
+    }
 }
 
 enum Attempt {
@@ -192,7 +337,14 @@ enum Attempt {
     Failed(Failure),
 }
 
-fn attempt(socket: &Path, line: &str, timeout: Duration, data: Data) -> Attempt {
+fn attempt(
+    socket: &Path,
+    line: &str,
+    timeout: Duration,
+    data: Data,
+    retry_after_send: bool,
+    layout: Layout,
+) -> Attempt {
     let mut stream = match UnixStream::connect(socket) {
         Ok(stream) => stream,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
@@ -201,15 +353,26 @@ fn attempt(socket: &Path, line: &str, timeout: Duration, data: Data) -> Attempt 
         Err(e) if e.kind() == ErrorKind::WouldBlock => return Attempt::Transient(e.to_string()),
         Err(e) => return Attempt::Unreachable(e.to_string()),
     };
+    let interrupted = |reason: String| {
+        if retry_after_send {
+            Attempt::Transient(reason)
+        } else {
+            Attempt::Failed(Failure::new(
+                DAEMON_UNAVAILABLE,
+                format!("{reason}; the action may have run and was not sent again"),
+            ))
+        }
+    };
     let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(timeout.min(Duration::from_secs(5))));
     if let Err(e) = stream.write_all(line.as_bytes()) {
-        return Attempt::Transient(format!("cannot send the request: {e}"));
+        // A partial write can already have delivered the request.
+        return interrupted(format!("cannot send the request: {e}"));
     }
     let mut reply = String::new();
     match BufReader::new(stream).read_line(&mut reply) {
-        Ok(0) => Attempt::Transient("the daemon closed the connection without a reply".into()),
-        Ok(_) => match Reply::parse(&reply, data) {
+        Ok(0) => interrupted("the daemon closed the connection without a reply".into()),
+        Ok(_) => match Reply::parse_wire(&reply, data, layout) {
             Some(reply) => Attempt::Reply(reply),
             None => Attempt::Failed(Failure::new(
                 DAEMON_UNAVAILABLE,
@@ -226,7 +389,7 @@ fn attempt(socket: &Path, line: &str, timeout: Duration, data: Data) -> Attempt 
             ))
         }
         Err(e) if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::BrokenPipe) => {
-            Attempt::Transient(e.to_string())
+            interrupted(e.to_string())
         }
         Err(e) => Attempt::Failed(Failure::new(DAEMON_UNAVAILABLE, e.to_string())),
     }
@@ -268,16 +431,21 @@ impl From<Unsent> for Failure {
 
 /// Sends `request` to the daemon on `socket` and returns its reply, its
 /// `data` read as `data` says.
-fn send(socket: &Path, request: &Map<String, Value>, data: Data) -> Result<Reply, Unsent> {
-    let mut line = Value::Object(request.clone()).to_string();
-    line.push('\n');
-    let timeout = read_timeout(request);
+fn send(socket: &Path, request: &Frame<'_>, data: Data) -> Result<Reply, Unsent> {
+    let retry_after_send = request.may_replay_read();
     let mut last = String::new();
     for attempt_number in 0..ATTEMPTS {
         if attempt_number > 0 {
             std::thread::sleep(BACKOFF * attempt_number);
         }
-        match attempt(socket, &line, timeout, data) {
+        match attempt(
+            socket,
+            &request.line,
+            request.timeout,
+            data,
+            retry_after_send,
+            request.layout(),
+        ) {
             Attempt::Reply(reply) => return Ok(reply),
             Attempt::Failed(failure) => return Err(Unsent::Failed(failure)),
             Attempt::Unreachable(reason) => {
@@ -459,27 +627,84 @@ fn start(endpoint: &Endpoint, exe: &Path, version: &str) -> Result<(), Failure> 
     }
 }
 
-/// Whether `request` is `shutdown`, which never starts a daemon.
-fn stops(request: &Map<String, Value>) -> bool {
-    request.get("action").and_then(Value::as_str) == Some("shutdown")
-}
-
 /// Sends `request` to the endpoint's daemon, starting one first when none
 /// of this build serves, and returns the reply. `shutdown` never starts a
 /// daemon.
 pub fn call(endpoint: &Endpoint, request: &Map<String, Value>) -> Result<Reply, Failure> {
-    call_reading(endpoint, request, Data::Whole)
+    call_reading(endpoint, &Frame::raw(request)?, Data::Whole)
 }
 
-/// [`call`], the reply's `data` read as `data` says.
-fn call_reading(
+/// The typed CLI path: encode directly from the wire schema, in one pass.
+pub fn call_typed(endpoint: &Endpoint, request: &wire::Request) -> Result<Reply, Failure> {
+    call_reading(endpoint, &Frame::typed(request)?, Data::Whole)
+}
+
+/// A single best-effort snapshot on an existing daemon. A diagnostic must
+/// not start a daemon, replay a read, or wait out the ordinary 30 s transport floor.
+pub fn observe_once(
     endpoint: &Endpoint,
     request: &Map<String, Value>,
     data: Data,
-) -> Result<Reply, Failure> {
+    timeout: Duration,
+) -> Option<Reply> {
+    if request.get("action").and_then(Value::as_str) != Some("snapshot")
+        || request.contains_key("afterStep")
+        || request.get("force").and_then(Value::as_bool) == Some(true)
+    {
+        return None;
+    }
+    if timeout.is_zero() {
+        return None;
+    }
+    let socket = endpoint.socket();
+    check_socket(&socket).ok()?;
+    let line = encode_line(request).ok()?;
+    match attempt(&socket, &line, timeout, data, false, Layout::Plain) {
+        Attempt::Reply(reply) => Some(reply),
+        _ => None,
+    }
+}
+
+/// A bounded diagnostic on an existing daemon only. This route cannot
+/// start a daemon, replay a call or send input to the device.
+pub(crate) fn evidence_once(
+    endpoint: &Endpoint,
+    request: &wire::Request,
+    timeout: Duration,
+) -> Option<Reply> {
+    if request.force || request.after_step.is_some() {
+        return None;
+    }
+    let cap = match &request.command {
+        wire::Command::Status(_) => 1024 * 1024,
+        wire::Command::Screenshot(_) => 3 * 1024 * 1024,
+        wire::Command::Logs(_) => 256 * 1024,
+        _ => return None,
+    };
+    let socket = endpoint.socket();
+    check_socket(&socket).ok()?;
+    let mut stream = UnixStream::connect(socket).ok()?;
+    stream.set_read_timeout(Some(timeout)).ok()?;
+    stream.set_write_timeout(Some(timeout)).ok()?;
+    stream
+        .write_all(encode_line(request).ok()?.as_bytes())
+        .ok()?;
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .take(cap)
+        .read_line(&mut reply)
+        .ok()?;
+    if !reply.ends_with('\n') {
+        return None;
+    }
+    Reply::parse(&reply, Data::Whole)
+}
+
+/// [`call`], the reply's `data` read as `data` says.
+fn call_reading(endpoint: &Endpoint, request: &Frame<'_>, data: Data) -> Result<Reply, Failure> {
     let socket = endpoint.socket();
     check_socket(&socket)?;
-    if stops(request) {
+    if request.action == "shutdown" {
         return match send(&socket, request, data) {
             Err(Unsent::Unreachable(_)) => Ok(Reply {
                 success: true,
@@ -526,6 +751,25 @@ pub fn call_checked(
     checked: &Checked,
     data: Data,
 ) -> Result<Reply, Failure> {
+    call_checked_frame(endpoint, &Frame::raw(request)?, checked, data)
+}
+
+/// The checked, typed equivalent of [`call_checked`], for an internally constructed request.
+pub fn call_checked_typed(
+    endpoint: &Endpoint,
+    request: &wire::Request,
+    checked: &Checked,
+    data: Data,
+) -> Result<Reply, Failure> {
+    call_checked_frame(endpoint, &Frame::typed(request)?, checked, data)
+}
+
+fn call_checked_frame(
+    endpoint: &Endpoint,
+    request: &Frame<'_>,
+    checked: &Checked,
+    data: Data,
+) -> Result<Reply, Failure> {
     if checked.0.load(Ordering::Acquire) {
         match send(&endpoint.socket(), request, data) {
             Err(Unsent::Unreachable(_)) => checked.0.store(false, Ordering::Release),
@@ -533,7 +777,7 @@ pub fn call_checked(
         }
     }
     let reply = call_reading(endpoint, request, data)?;
-    if !stops(request) {
+    if request.action != "shutdown" {
         checked.0.store(true, Ordering::Release);
     }
     Ok(reply)
@@ -557,6 +801,12 @@ mod lean {
         Envelope,
         Data,
         Snapshot,
+        BatchEnvelope,
+        BatchData,
+        GuardEnvelope,
+        GuardData,
+        Steps,
+        Step,
     }
 
     /// How the value under a key is read.
@@ -570,20 +820,30 @@ mod lean {
         fn child(self, key: &str) -> Child {
             match (self, key) {
                 (Level::Envelope, "data") => Child::Lean(Level::Data),
-                (Level::Data, "snapshot") => Child::Lean(Level::Snapshot),
-                (Level::Data | Level::Snapshot, "refs") => Child::Skipped,
+                (Level::BatchEnvelope, "data") => Child::Lean(Level::BatchData),
+                (Level::GuardEnvelope, "data") => Child::Lean(Level::GuardData),
+                (Level::Data | Level::GuardData, "snapshot") => Child::Lean(Level::Snapshot),
+                (Level::Data | Level::GuardData | Level::Snapshot, "refs") => Child::Skipped,
+                (Level::BatchData, "steps") => Child::Lean(Level::Steps),
+                (Level::GuardData, "stepResultV1") => Child::Lean(Level::Step),
+                (Level::BatchData, "finalScreen" | "checkpoint")
+                | (Level::Step, "action" | "failure" | "screen") => Child::Lean(Level::Envelope),
                 _ => Child::Whole,
             }
         }
     }
 
-    /// The envelope read without the refs map.
-    pub struct Lean(pub Value);
-
-    impl<'de> Deserialize<'de> for Lean {
-        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Lean, D::Error> {
-            Read(Level::Envelope).deserialize(deserializer).map(Lean)
-        }
+    /// Read the known reply paths only. A user-shaped nested `refs` survives.
+    pub(super) fn value(line: &str, layout: super::Layout) -> Option<Value> {
+        let mut de = serde_json::Deserializer::from_str(line);
+        let level = match layout {
+            super::Layout::Plain => Level::Envelope,
+            super::Layout::Step => Level::GuardEnvelope,
+            super::Layout::Batch => Level::BatchEnvelope,
+        };
+        let value = Read(level).deserialize(&mut de).ok()?;
+        de.end().ok()?; // reject trailing input just as serde_json::from_str does
+        Some(value)
     }
 
     /// Reads the value at a level.
@@ -642,8 +902,14 @@ mod lean {
 
         fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
             let mut items = Vec::new();
-            while let Some(item) = seq.next_element::<Value>()? {
-                items.push(item);
+            if matches!(self.0, Level::Steps) {
+                while let Some(step) = seq.next_element_seed(Read(Level::Step))? {
+                    items.push(step);
+                }
+            } else {
+                while let Some(item) = seq.next_element::<Value>()? {
+                    items.push(item);
+                }
             }
             Ok(Value::Array(items))
         }
@@ -690,9 +956,14 @@ mod tests {
             std::thread::sleep(Duration::from_millis(400));
             drop(held);
         });
-        let Attempt::Failed(failure) =
-            attempt(&socket, "{}\n", Duration::from_millis(100), Data::Whole)
-        else {
+        let Attempt::Failed(failure) = attempt(
+            &socket,
+            "{}\n",
+            Duration::from_millis(100),
+            Data::Whole,
+            true,
+            Layout::Plain,
+        ) else {
             panic!("the daemon's silence is a failure");
         };
         assert_eq!(failure.code, DAEMON_TIMEOUT);
@@ -752,6 +1023,131 @@ mod tests {
             Duration::from_secs(610),
             "an open waits for the app's first tree as long as the session's default"
         );
+    }
+
+    #[test]
+    fn typed_and_dynamic_frames_agree_on_the_legacy_wire_and_the_transport_policy() {
+        let fixtures: Vec<Value> =
+            serde_json::from_str(include_str!("../../wire/tests/lines.json")).unwrap();
+        for fixture in fixtures {
+            let request: wire::Request = serde_json::from_value(fixture["line"].clone()).unwrap();
+            let typed = Frame::typed(&request).unwrap();
+            let golden = serde_json::to_value(&request).unwrap();
+            let raw = Frame::raw(golden.as_object().unwrap()).unwrap();
+            assert_eq!(serde_json::from_str::<Value>(&typed.line).unwrap(), golden);
+            assert_eq!(typed.line.matches('\n').count(), 1);
+            assert!(typed.line.ends_with('\n'));
+            assert_eq!(
+                (typed.action, typed.timeout, typed.may_replay_read()),
+                (raw.action, raw.timeout, raw.may_replay_read())
+            );
+        }
+        // Transport neither substitutes a legitimate session nor drops a malformed argument.
+        let invalid = json!({"action":"click","session":42,"target":["not a selector"]});
+        let frame = Frame::raw(invalid.as_object().unwrap()).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&frame.line).unwrap(), invalid);
+        assert!(!frame.may_replay_read());
+        let guarded = json!({"action":"wait","text":"\nhi 📱","timeout":45000,"afterStep":{"expect":{"text":"x","gone":false,"timeoutMs":30000}}});
+        let frame = Frame::typed(&serde_json::from_value(guarded.clone()).unwrap()).unwrap();
+        assert_eq!(frame.timeout, Duration::from_secs(85));
+        assert_eq!(frame.line.matches('\n').count(), 1);
+        assert!(!frame.may_replay_read());
+        let raw = Frame::raw(guarded.as_object().unwrap()).unwrap();
+        assert_eq!(raw.timeout, frame.timeout);
+        assert!(!raw.may_replay_read());
+
+        let verified = json!({"action":"verified_step","session":"qa","defaultTimeout":50000,"command":{"action":"click","target":"#submit","timeout":45000},"after":{"expect":{"text":"Done","gone":false,"timeoutMs":30000}}});
+        let typed = Frame::typed(&serde_json::from_value(verified.clone()).unwrap()).unwrap();
+        let raw = Frame::raw(verified.as_object().unwrap()).unwrap();
+        assert_eq!(typed.timeout, Duration::from_secs(90)); // max(action, default) + guard + margin
+        assert_eq!(typed.timeout, raw.timeout);
+        assert!(matches!(typed.layout(), Layout::Step));
+        assert!(!typed.may_replay_read() && !raw.may_replay_read());
+    }
+
+    #[test]
+    fn lean_compound_replies_drop_only_listing_refs_in_defined_envelopes() {
+        let listing = json!({"success":true,"data":{"snapshot":{"refs":{"e1":true},"tree":"ok"},"refs":{"e1":true},"custom":{"refs":[1]}}});
+        let step =
+            json!({"action":listing,"screen":listing,"failure":listing,"receipt":{"refs":[1]}});
+        let line=json!({"success":true,"data":{"steps":[step],"checkpoint":listing,"finalScreen":listing,"stop":{"refs":[2]}}}).to_string();
+        let lean = Reply::parse_wire(&line, Data::WithoutRefs, Layout::Batch).unwrap();
+        for key in [
+            "/steps/0/action",
+            "/steps/0/screen",
+            "/steps/0/failure",
+            "/checkpoint",
+            "/finalScreen",
+        ] {
+            let data = &lean.data.pointer(key).unwrap()["data"];
+            assert!(data.get("refs").is_none() && data["snapshot"].get("refs").is_none());
+            assert_eq!(data["custom"]["refs"], json!([1]));
+        }
+        assert_eq!(lean.data["steps"][0]["receipt"]["refs"], json!([1]));
+        assert_eq!(lean.data["stop"]["refs"], json!([2]));
+        assert!(
+            Reply::parse(&line, Data::WithoutRefs)
+                .unwrap()
+                .data
+                .pointer("/steps/0/action/data/refs")
+                .is_some()
+        );
+        let line = json!({"success":true,"data":{"stepResultV1":step,"steps":[step]}}).to_string();
+        let lean = Reply::parse_wire(&line, Data::WithoutRefs, Layout::Step).unwrap();
+        assert!(
+            lean.data
+                .pointer("/stepResultV1/action/data/refs")
+                .is_none()
+        );
+        assert!(lean.data.pointer("/steps/0/action/data/refs").is_some());
+    }
+
+    #[test]
+    fn a_lost_batch_ack_is_not_replayed_by_the_typed_checked_client() {
+        let scratch = Scratch::new("lost-batch");
+        let exe = scratch.0.join("daemon-standin");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::write(scratch.0.join(VERSION_FILE), daemon_version(&exe)).unwrap();
+        let endpoint = Endpoint {
+            dir: scratch.0.clone(),
+            daemon: Some(exe),
+            idle_timeout: None,
+            emulator_controller: None,
+            drivers: None,
+        };
+        let listener = std::os::unix::net::UnixListener::bind(endpoint.socket()).unwrap();
+        let worker = std::thread::spawn(move || {
+            let mut received = vec![];
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).unwrap() == 0 {
+                    break;
+                }
+                received.push(serde_json::from_str::<Value>(&line).unwrap());
+                // Lose the first reply after receiving the batch. If it is replayed,
+                // answer the duplicate so the test fails without hanging.
+                if received.len() > 1 {
+                    stream.write_all(b"{\"success\":true}\n").unwrap();
+                }
+            }
+            received
+        });
+        let input = json!({"action":"batch","budgetMs":65000,"notAfterMs":1000,"steps":[{"command":{"action":"press","key":"home"}}],"bail":true,"session":"qa"});
+        let typed: wire::Request = serde_json::from_value(input.clone()).unwrap();
+        let timeout = Frame::typed(&typed).unwrap().timeout;
+        assert_eq!(timeout, Duration::from_secs(75));
+        assert_eq!(
+            Frame::raw(input.as_object().unwrap()).unwrap().timeout,
+            timeout
+        );
+        let result = call_checked_typed(&endpoint, &typed, &Checked::default(), Data::WithoutRefs);
+        let _ = UnixStream::connect(endpoint.socket()); // wake the peer if it had no duplicate
+        let received = worker.join().unwrap();
+        assert_eq!(received, vec![serde_json::to_value(typed).unwrap()]);
+        let error = result.unwrap_err();
+        assert_eq!(error.code, DAEMON_UNAVAILABLE);
+        assert!(error.message.contains("not sent again"));
     }
 
     #[test]

@@ -49,6 +49,8 @@ pub fn daemon_bin() -> PathBuf {
                 "--quiet",
                 "-p",
                 "mobipilot-daemon",
+                "--features",
+                "fake-driver",
                 "--bin",
                 "mobipilot-daemon",
             ])

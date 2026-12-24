@@ -413,3 +413,35 @@ fn events_on_streams_this_version_does_not_know_are_ignored_even_with_gaps() {
         .unwrap();
     assert!(mirror.resolve(submit).is_ok(), "refs stay valid");
 }
+
+#[test]
+fn scoped_driver_boundary_rejects_a_queued_reconnection_and_does_not_send_the_next_input() {
+    let target = FakeTarget::new(fixture("login-ios"));
+    let mut m = Mirror::new(target.backend(), MirrorConfig::default());
+    let snapshot = m.snapshot(&full()).unwrap();
+    let button = snapshot
+        .by_identifier("login-submit")
+        .unwrap()
+        .reference
+        .unwrap();
+    m.step_input_scope(Some((std::time::Instant::now() + ms(1000), None)));
+    m.act(&Action::Tap {
+        target: Target::Ref(button),
+        hold: None,
+    })
+    .unwrap();
+    assert_eq!(target.inputs().len(), 1);
+    // Queued *after* the action but before its post-action read: the old
+    // observation generation cannot become the new verification baseline.
+    target.at(ms(0), Step::Item(StreamItem::Reconnected));
+    let e = m.step_dispatch_fence().unwrap_err();
+    assert_eq!(e.code(), "step_scope_lost");
+    assert!(
+        m.act(&Action::Tap {
+            target: Target::Ref(button),
+            hold: None
+        })
+        .is_err()
+    );
+    assert_eq!(target.inputs().len(), 1);
+}

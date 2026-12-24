@@ -105,7 +105,7 @@ impl Sessions {
             &self.own,
             cli::client::request_id(),
         );
-        let listed = match cli::client::call(endpoint, &request::line(&status)) {
+        let listed = match cli::client::call_typed(endpoint, &status) {
             Ok(reply) if reply.success => serde_json::from_value::<wire::reply::Status>(reply.data)
                 .map(|status| status.sessions)
                 .unwrap_or_default(),
@@ -136,7 +136,7 @@ pub fn cancel(endpoint: &Endpoint, session: &str) {
         session,
         cli::client::request_id(),
     );
-    let failure = match cli::client::call(endpoint, &request::line(&cancel)) {
+    let failure = match cli::client::call_typed(endpoint, &cancel) {
         Ok(reply) if reply.success => return,
         Ok(reply) => reply.error.unwrap_or_default(),
         Err(failure) => failure.message,
@@ -156,7 +156,7 @@ fn close(endpoint: &Endpoint, session: &str, target: &str) {
         cli::client::request_id(),
     );
     close.device = Some(target.to_owned());
-    let failure = match cli::client::call(endpoint, &request::line(&close)) {
+    let failure = match cli::client::call_typed(endpoint, &close) {
         Ok(reply) if reply.success => return,
         Ok(reply) => reply.error.unwrap_or_default(),
         Err(failure) => failure.message,

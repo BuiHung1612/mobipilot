@@ -61,6 +61,7 @@ pub(super) fn logs(target: &mut Attached, call: &Call, args: &::wire::Logs) -> O
 }
 
 pub(super) fn clipboard(target: &mut Attached, _call: &Call, args: &::wire::Clipboard) -> Outcome {
+    target.mirror.step_dispatch_fence()?;
     let text = tools(target, "clipboard")?.clipboard(args.text.as_deref())?;
     Ok(Success::new(json!({
         "action": if args.text.is_some() { "set" } else { "get" },
@@ -78,17 +79,12 @@ fn parse_position(text: &str) -> Result<(f64, f64), Failure> {
             ),
         )
     };
-    let (lat, lon) = text.split_once(',').ok_or_else(bad)?;
-    let lat: f64 = lat.trim().parse().map_err(|_| bad())?;
-    let lon: f64 = lon.trim().parse().map_err(|_| bad())?;
-    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
-        return Err(bad());
-    }
-    Ok((lat, lon))
+    ::wire::location_coordinates(text).ok_or_else(bad)
 }
 
 pub(super) fn location(target: &mut Attached, _call: &Call, args: &::wire::Location) -> Outcome {
     let (latitude, longitude) = parse_position(needed("location", "position", &args.position)?)?;
+    target.mirror.step_dispatch_fence()?;
     tools(target, "location")?.location(latitude, longitude)?;
     Ok(Success::new(
         json!({"latitude": latitude, "longitude": longitude}),

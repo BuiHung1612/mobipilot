@@ -32,7 +32,6 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::driver::{self, EmulatorController};
-use crate::fake::Typing;
 use crate::handlers;
 use crate::paths::{self, Paths};
 use crate::registry::{Registry, STOP_WAIT};
@@ -72,27 +71,9 @@ pub struct Options {
     pub socket_dir: PathBuf,
     /// `None` never exits for idleness.
     pub idle_timeout: Option<Duration>,
-    /// Fake targets, as `MOBIPILOT_FAKE_TARGETS` lists them.
-    pub fake: Option<String>,
-    /// How long fake targets take to show a change.
-    pub fake_latency: Duration,
-    /// How long after the attach fake targets' frame streams start.
-    pub fake_frame_delay: Duration,
-    /// How long fake targets' fixture apps show their launch splash.
-    pub fake_splash: Duration,
-    /// How long after they start fake targets' input sessions activate.
-    pub fake_activation: Duration,
-    /// How long detaching a fake target takes.
-    pub fake_stop: Duration,
-    /// The longest quiet window a settle wait on a fake target uses
-    /// (`MOBIPILOT_FAKE_QUIET_MS`); zero leaves the wait's own.
-    pub fake_quiet: Duration,
-    /// Whether fake targets' lists glide on after a stroke whose finger
-    /// lifts moving.
-    pub fake_fling: bool,
-    /// How fake targets' fields take text whose method the target may
-    /// choose.
-    pub fake_typing: Typing,
+    /// Scripted targets used by integration tests and benchmarks.
+    #[cfg(feature = "fake-driver")]
+    pub fake: crate::fake::Options,
     /// Device drivers to register, as `MOBIPILOT_DRIVERS` lists them;
     /// `None` registers the host's device drivers unless fake targets are
     /// named (see [`driver::device_drivers`]).
@@ -102,31 +83,22 @@ pub struct Options {
 }
 
 impl Options {
-    /// Reads `--socket-dir <dir>`, `--idle-timeout <time>`,
-    /// `--fake <targets>`, `--fake-latency <time>`, `--fake-frame-delay
-    /// <time>`, `--fake-splash <time>`, `--fake-activation <time>`,
-    /// `--fake-stop <time>`, `--fake-fling`, `--fake-typing <mode>`,
-    /// `--drivers <names>` and
-    /// `--emulator-controller <auto|off>`, each falling back to its
-    /// environment variable: `MOBIPILOT_SOCKET_DIR` (then the runtime
-    /// directory, see [`paths::default_dir`]), `MOBIPILOT_IDLE_TIMEOUT_MS`,
-    /// `MOBIPILOT_FAKE_TARGETS`, `MOBIPILOT_FAKE_LATENCY_MS`,
-    /// `MOBIPILOT_FAKE_FRAME_DELAY_MS`, `MOBIPILOT_FAKE_SPLASH_MS`,
-    /// `MOBIPILOT_FAKE_ACTIVATION_MS`, `MOBIPILOT_FAKE_STOP_MS`,
-    /// `MOBIPILOT_FAKE_FLING` (`1`, `true`, `yes` or `on`),
-    /// `MOBIPILOT_FAKE_TYPING`, `MOBIPILOT_DRIVERS` and
-    /// `MOBIPILOT_EMULATOR_CONTROLLER`.
+    /// Read daemon options, preferring explicit flags to their environment defaults.
+    /// The optional `fake-driver` feature owns the fixture flags and environment.
     pub fn from_args(args: impl IntoIterator<Item = OsString>) -> Result<Options, String> {
         let mut socket_dir = None;
         let mut idle = None;
-        let mut fake = None;
-        let mut latency = None;
-        let mut frame_delay = None;
-        let mut splash = None;
-        let mut activation = None;
-        let mut stop = None;
-        let mut fling = false;
-        let mut typing = None;
+        #[cfg(feature = "fake-driver")]
+        let mut fake = crate::fake::Args::default();
+        // Never fall through to the real device drivers when a test selected a fixture.
+        #[cfg(not(feature = "fake-driver"))]
+        if std::env::vars_os().any(|(key, value)| {
+            key.as_encoded_bytes().starts_with(b"MOBIPILOT_FAKE_") && !value.is_empty()
+        }) {
+            return Err(
+                "fixture environment requires a daemon built with --features fake-driver".into(),
+            );
+        }
         let mut drivers = None;
         let mut controller = None;
         let mut args = args.into_iter();
@@ -147,18 +119,14 @@ impl Options {
             match name.as_str() {
                 "--socket-dir" => socket_dir = Some(PathBuf::from(value()?)),
                 "--idle-timeout" => idle = Some(value()?.to_string_lossy().into_owned()),
-                "--fake" => fake = Some(value()?.to_string_lossy().into_owned()),
-                "--fake-latency" => latency = Some(value()?.to_string_lossy().into_owned()),
-                "--fake-frame-delay" => {
-                    frame_delay = Some(value()?.to_string_lossy().into_owned());
+                #[cfg(feature = "fake-driver")]
+                other if fake.take(other, inline.is_some(), &mut value)? => {}
+                #[cfg(not(feature = "fake-driver"))]
+                other if other == "--fake" || other.starts_with("--fake-") => {
+                    return Err(format!(
+                        "{other} requires a daemon built with --features fake-driver"
+                    ));
                 }
-                "--fake-splash" => splash = Some(value()?.to_string_lossy().into_owned()),
-                "--fake-activation" => {
-                    activation = Some(value()?.to_string_lossy().into_owned());
-                }
-                "--fake-stop" => stop = Some(value()?.to_string_lossy().into_owned()),
-                "--fake-fling" if inline.is_none() => fling = true,
-                "--fake-typing" => typing = Some(value()?.to_string_lossy().into_owned()),
                 "--drivers" => drivers = Some(value()?.to_string_lossy().into_owned()),
                 "--emulator-controller" => {
                     controller = Some(value()?.to_string_lossy().into_owned());
@@ -173,41 +141,6 @@ impl Options {
             }
             None => DEFAULT_IDLE_TIMEOUT,
         };
-        let fake_latency = match latency.or_else(|| env("MOBIPILOT_FAKE_LATENCY_MS")) {
-            Some(text) => {
-                parse_duration(&text).map_err(|e| format!("fake latency {text:?}: {e}"))?
-            }
-            None => Duration::ZERO,
-        };
-        let fake_time =
-            |given: Option<String>, key: &str, what: &str| match given.or_else(|| env(key)) {
-                Some(text) => parse_duration(&text).map_err(|e| format!("{what} {text:?}: {e}")),
-                None => Ok(Duration::ZERO),
-            };
-        let fake_frame_delay = fake_time(
-            frame_delay,
-            "MOBIPILOT_FAKE_FRAME_DELAY_MS",
-            "fake frame delay",
-        )?;
-        let fake_splash = fake_time(splash, "MOBIPILOT_FAKE_SPLASH_MS", "fake splash")?;
-        let fake_activation = fake_time(
-            activation,
-            "MOBIPILOT_FAKE_ACTIVATION_MS",
-            "fake activation",
-        )?;
-        let fake_stop = fake_time(stop, "MOBIPILOT_FAKE_STOP_MS", "fake stop")?;
-        let fake_quiet = fake_time(None, "MOBIPILOT_FAKE_QUIET_MS", "fake quiet window")?;
-        let fake_fling = fling
-            || env("MOBIPILOT_FAKE_FLING").is_some_and(|text| {
-                matches!(
-                    text.trim().to_ascii_lowercase().as_str(),
-                    "1" | "true" | "yes" | "on"
-                )
-            });
-        let fake_typing = match typing.or_else(|| env("MOBIPILOT_FAKE_TYPING")) {
-            Some(text) => Typing::parse(&text)?,
-            None => Typing::Whole,
-        };
         let emulator_controller = match controller.or_else(|| env("MOBIPILOT_EMULATOR_CONTROLLER"))
         {
             Some(text) => EmulatorController::parse(&text)?,
@@ -216,15 +149,8 @@ impl Options {
         Ok(Options {
             socket_dir: socket_dir.unwrap_or_else(paths::default_dir),
             idle_timeout: (!idle.is_zero()).then_some(idle),
-            fake: fake.or_else(|| env("MOBIPILOT_FAKE_TARGETS")),
-            fake_latency,
-            fake_frame_delay,
-            fake_splash,
-            fake_activation,
-            fake_stop,
-            fake_quiet,
-            fake_fling,
-            fake_typing,
+            #[cfg(feature = "fake-driver")]
+            fake: fake.finish(env)?,
             drivers: drivers.or_else(|| env("MOBIPILOT_DRIVERS")),
             emulator_controller,
         })
@@ -398,15 +324,8 @@ impl Daemon {
 /// Runs a daemon until it is shut down or stays idle for its timeout.
 pub fn run(options: Options) -> Result<Exit, String> {
     let drivers = driver::registered(&driver::Registration {
-        fake: options.fake.as_deref(),
-        fake_latency: options.fake_latency,
-        fake_frame_delay: options.fake_frame_delay,
-        fake_splash: options.fake_splash,
-        fake_activation: options.fake_activation,
-        fake_stop: options.fake_stop,
-        fake_quiet: options.fake_quiet,
-        fake_fling: options.fake_fling,
-        fake_typing: options.fake_typing,
+        #[cfg(feature = "fake-driver")]
+        fake: &options.fake,
         drivers: options.drivers.as_deref(),
         state_dir: &options.socket_dir,
         emulator_controller: options.emulator_controller,
@@ -880,6 +799,7 @@ mod tests {
         assert!(parse_duration("s").is_err());
     }
 
+    #[cfg(feature = "fake-driver")]
     #[test]
     fn flags_override_the_environment_and_zero_disables_the_idle_exit() {
         let options = Options::from_args(
@@ -904,13 +824,13 @@ mod tests {
         .unwrap();
         assert_eq!(options.socket_dir, PathBuf::from("/tmp/x"));
         assert_eq!(options.idle_timeout, None);
-        assert_eq!(options.fake.as_deref(), Some("ios"));
-        assert_eq!(options.fake_frame_delay, Duration::from_secs(2));
-        assert_eq!(options.fake_splash, Duration::from_millis(800));
-        assert_eq!(options.fake_activation, Duration::from_secs(1));
-        assert_eq!(options.fake_stop, Duration::from_millis(600));
-        assert!(options.fake_fling);
-        assert_eq!(options.fake_typing, Typing::Reorder);
+        assert_eq!(options.fake.targets.as_deref(), Some("ios"));
+        assert_eq!(options.fake.frame_delay, Duration::from_secs(2));
+        assert_eq!(options.fake.splash, Duration::from_millis(800));
+        assert_eq!(options.fake.activation, Duration::from_secs(1));
+        assert_eq!(options.fake.stop, Duration::from_millis(600));
+        assert!(options.fake.fling);
+        assert_eq!(options.fake.typing, crate::fake::Typing::Reorder);
         assert!(Options::from_args([OsString::from("--bogus")]).is_err());
         assert!(Options::from_args(["--fake-typing", "slow"].map(OsString::from)).is_err());
     }
@@ -968,10 +888,8 @@ mod tests {
 
     #[test]
     fn the_drivers_flag_names_the_device_drivers_to_register() {
-        let options =
-            Options::from_args(["--drivers", "android", "--fake=ios"].map(OsString::from)).unwrap();
+        let options = Options::from_args(["--drivers", "android"].map(OsString::from)).unwrap();
         assert_eq!(options.drivers.as_deref(), Some("android"));
-        assert_eq!(options.fake.as_deref(), Some("ios"));
         let inline = Options::from_args([OsString::from("--drivers=none")]).unwrap();
         assert_eq!(inline.drivers.as_deref(), Some("none"));
         assert!(Options::from_args([OsString::from("--drivers")]).is_err());

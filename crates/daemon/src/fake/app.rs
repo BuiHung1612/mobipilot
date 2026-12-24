@@ -438,6 +438,8 @@ enum Board {
     /// "Lisbon Airport (LIS)" and "Lisbon" in that order, and the status
     /// line.
     Places,
+    /// An offline search whose first request fails and whose Retry is empty.
+    Search,
 }
 
 impl Board {
@@ -467,8 +469,132 @@ impl Board {
             "menu" => Board::Menu,
             "overlay" => Board::Overlay,
             "places" => Board::Places,
+            "search" => Board::Search,
             _ => Board::Form,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SearchStage {
+    #[default]
+    Browse,
+    Ready,
+    Retry,
+    Empty,
+    Found,
+    Loading,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SearchCase {
+    #[default]
+    Legacy,
+    Retry,
+    Empty,
+    Found,
+    Both,
+    Duplicate,
+    Stale,
+    Drift,
+    Persistent,
+    Loading,
+    Failed,
+}
+
+impl SearchCase {
+    fn parse(value: &str) -> Self {
+        match value {
+            "retry" => Self::Retry,
+            "empty" => Self::Empty,
+            "found" => Self::Found,
+            "both" => Self::Both,
+            "duplicate" => Self::Duplicate,
+            "stale" => Self::Stale,
+            "drift" => Self::Drift,
+            "persistent" => Self::Persistent,
+            "loading" => Self::Loading,
+            "failed" => Self::Failed,
+            _ => Self::Legacy,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SearchFixture {
+    stage: SearchStage,
+    case: SearchCase,
+    requests: u8,
+}
+
+impl SearchFixture {
+    fn tap(&mut self, hit: Option<&str>) {
+        self.stage = match (self.stage, hit) {
+            (SearchStage::Browse, Some("bench-open-search")) => SearchStage::Ready,
+            (SearchStage::Ready, Some("bench-run-search")) => {
+                self.requests += 1;
+                match self.case {
+                    SearchCase::Empty => SearchStage::Empty,
+                    SearchCase::Found | SearchCase::Both | SearchCase::Duplicate => {
+                        SearchStage::Found
+                    }
+                    SearchCase::Loading => SearchStage::Loading,
+                    SearchCase::Failed => SearchStage::Failed,
+                    _ => SearchStage::Retry,
+                }
+            }
+            (SearchStage::Retry, Some("bench-retry-search")) => {
+                self.requests += 1;
+                if self.case == SearchCase::Persistent {
+                    SearchStage::Retry
+                } else {
+                    SearchStage::Empty
+                }
+            }
+            _ => self.stage,
+        };
+    }
+
+    fn content(self, kit: Kit) -> Vec<El> {
+        let (title, button) = match self.stage {
+            SearchStage::Browse => ("Browse fixture", Some(("bench-open-search", "Open search"))),
+            SearchStage::Ready => ("Search fixture ready", Some(("bench-run-search", "Search"))),
+            SearchStage::Retry => (
+                "Search temporarily unavailable",
+                Some(("bench-retry-search", "Retry")),
+            ),
+            SearchStage::Empty => ("No results found", None),
+            SearchStage::Found => ("Found one fixture item", None),
+            SearchStage::Loading => ("Searching fixture", None),
+            SearchStage::Failed => ("Search failed", None),
+        };
+        let requests = format!("Search requests: {}", self.requests);
+        let mut content = vec![
+            kit.heading("bench-search-stage", title, kit.line(70.0, 50.0)),
+            kit.heading("bench-search-requests", &requests, kit.line(135.0, 30.0)),
+        ];
+        if let Some((id, label)) = button {
+            content.push(kit.button(id, label, kit.line(190.0, 48.0)));
+        }
+        // Legacy mode retains the fixed existing benchmark board verbatim.
+        let markers: &[&str] = match (self.case, self.stage) {
+            (SearchCase::Legacy, _) => &[],
+            (SearchCase::Stale, SearchStage::Ready) => &["checkpoint-retryable"],
+            (SearchCase::Both, SearchStage::Found) => &["checkpoint-found", "checkpoint-empty"],
+            (SearchCase::Duplicate, SearchStage::Found) => {
+                &["checkpoint-found", "checkpoint-found"]
+            }
+            (_, SearchStage::Found) => &["checkpoint-found"],
+            (_, SearchStage::Retry) => &["checkpoint-retryable"],
+            (_, SearchStage::Empty) => &["checkpoint-empty"],
+            (_, SearchStage::Failed) => &["checkpoint-failed"],
+            _ => &[],
+        };
+        for (index, marker) in markers.iter().enumerate() {
+            content.push(kit.heading(marker, marker, kit.line(260.0 + index as f64 * 34.0, 30.0)));
+        }
+        content
     }
 }
 
@@ -578,6 +704,7 @@ struct Forms {
     /// How far the menu board's menu has opened: 0 closed, 1 its frame, 2
     /// its frame at full size, 3 its items too.
     menu: usize,
+    search: SearchFixture,
 }
 
 impl Forms {
@@ -605,6 +732,7 @@ impl Forms {
             banner: false,
             raised: String::new(),
             menu: 0,
+            search: SearchFixture::default(),
         }
     }
 
@@ -656,6 +784,10 @@ impl Forms {
     /// for the creation tab's disabled button, which does nothing; on the
     /// switches board a tap on a control flips its switch.
     fn tap(&mut self, hit: Option<&str>, at: (f64, f64), on_keyboard: bool) {
+        if self.board == Board::Search {
+            self.search.tap(hit);
+            return;
+        }
         if self.board == Board::Switches {
             for (on, control) in self.switches.iter_mut().zip(SWITCH_CONTROLS) {
                 if tree::contains(control, at.0, at.1) {
@@ -1057,7 +1189,16 @@ impl Device {
                     .iter()
                     .find(|(key, _)| key == BOARD_OPTION)
                     .map_or(Board::Form, |(_, value)| Board::parse(value));
-                self.placeholder = Some(Forms::launch(board));
+                let mut forms = Forms::launch(board);
+                if board == Board::Search
+                    && let Some((_, case)) = launch
+                        .env
+                        .iter()
+                        .find(|(key, _)| key == "PLACEHOLDER_SEARCH_CASE")
+                {
+                    forms.search.case = SearchCase::parse(case);
+                }
+                self.placeholder = Some(forms);
             }
             self.foreground = Foreground::Placeholder;
             return Ok(());
@@ -1236,6 +1377,12 @@ impl Device {
             Foreground::Placeholder => {
                 if let Some(forms) = self.placeholder.as_mut() {
                     forms.tap(hit, at, on_keyboard);
+                    if forms.board == Board::Search
+                        && forms.search.case == SearchCase::Drift
+                        && hit == Some("bench-run-search")
+                    {
+                        self.foreground = Foreground::Settings;
+                    }
                 }
             }
             Foreground::Fixture(_) => {
@@ -1862,6 +2009,7 @@ fn placeholder_content(kit: Kit, forms: &Forms) -> Vec<El> {
         Board::Menu => menu_content(kit, forms),
         Board::Overlay => overlay_content(kit, forms),
         Board::Places => places_content(kit, forms),
+        Board::Search => forms.search.content(kit),
     }
 }
 

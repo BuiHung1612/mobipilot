@@ -26,7 +26,7 @@ on:
         type: string
         required: false
       crate:
-        description: "The one package to test, as cargo test -p names it (default: the whole workspace)"
+        description: "The one package to test, as cargo test -p names it (default: all product and driver crates)"
         type: string
         required: false
       runner:
@@ -95,7 +95,13 @@ jobs:
             exit 1
           fi
           {
-            if [ -n "$CRATE" ]; then echo "TEST_SCOPE=-p $CRATE"; else echo "TEST_SCOPE=--workspace"; fi
+            if [ "$CRATE" = mobipilot-daemon ]; then
+              echo "TEST_SCOPE=-p $CRATE --features fake-driver"
+            elif [ -n "$CRATE" ]; then
+              echo "TEST_SCOPE=-p $CRATE"
+            else
+              echo "TEST_SCOPE=--workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver"
+            fi
             echo "TEST_FILTER=$TESTS"
           } >> "$GITHUB_ENV"
       - name: Install the Rust toolchain from rust-toolchain.toml
@@ -163,7 +169,7 @@ jobs:
           {
             echo "## Device tests: iOS Simulator"
             echo
-            if [ "$TEST_SCOPE" != "--workspace" ] || [ -n "$TEST_FILTER" ]; then
+            if [[ "$TEST_SCOPE" != --workspace* ]] || [ -n "$TEST_FILTER" ]; then
               echo "Narrowed by the dispatch: \`cargo test $TEST_SCOPE -- $TEST_FILTER\`"
               echo
             fi
@@ -211,7 +217,13 @@ jobs:
             exit 1
           fi
           {
-            if [ -n "$CRATE" ]; then echo "TEST_SCOPE=-p $CRATE"; else echo "TEST_SCOPE=--workspace"; fi
+            if [ "$CRATE" = mobipilot-daemon ]; then
+              echo "TEST_SCOPE=-p $CRATE --features fake-driver"
+            elif [ -n "$CRATE" ]; then
+              echo "TEST_SCOPE=-p $CRATE"
+            else
+              echo "TEST_SCOPE=--workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver"
+            fi
             echo "TEST_FILTER=$TESTS"
           } >> "$GITHUB_ENV"
       - name: Let the runner's user open /dev/kvm for the emulator's acceleration
@@ -224,7 +236,7 @@ jobs:
         run: rustup toolchain install --no-self-update
       - name: Install JDK 21 and Kotlin 2.4.20 for the Android agent and the fixtures
         # As in ci.yml and benchmarks.yml. TODO: Socket Firewall does not wrap mise.
-        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.9.7
           mise_toml: |
@@ -305,7 +317,7 @@ jobs:
           {
             echo "## Device tests: Android emulator"
             echo
-            if [ "$TEST_SCOPE" != "--workspace" ] || [ -n "$TEST_FILTER" ]; then
+            if [[ "$TEST_SCOPE" != --workspace* ]] || [ -n "$TEST_FILTER" ]; then
               echo "Narrowed by the dispatch: \`cargo test $TEST_SCOPE -- $TEST_FILTER\`"
               echo
             fi

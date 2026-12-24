@@ -39,7 +39,7 @@ pub fn run(root: &Path, program: &Path, out: &Path) -> Result<Report, String> {
     command
         .current_dir(root)
         .env("CRITERION_HOME", &home)
-        .args(micro::CARGO_BENCH)
+        .args(micro::bench_args(root))
         .args(["-j2", "--"])
         .args(micro::CRITERION_FLAGS);
     let result = process::run(&mut command, Duration::from_secs(1800))?;

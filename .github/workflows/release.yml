@@ -41,7 +41,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Require a version tag
         run: |
           [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
@@ -51,18 +55,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
-        run: |
-          passed=$(gh run list --workflow CI --commit "$SHA" --status success --json databaseId --jq length)
-          if [ "$passed" -eq 0 ]; then
-            echo "::error::CI has not passed on $SHA; run the release once it has"
-            exit 1
-          fi
+        run: scripts/require-release-ci.sh "$SHA"
 
   jar:
     name: Android agent
     needs: gate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     permissions:
       contents: read
     env:
@@ -71,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.9.7
           cache: false
@@ -82,6 +81,9 @@ jobs:
       - run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;37.0.0"
           agent-android/build.sh
+      # Dev-only tests moved out of ordinary core CI still gate the exact release SHA.
+      - name: Check developer tools (Linux; no timed benchmarks)
+        run: scripts/check-devtools.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent-android-jar
@@ -94,7 +96,7 @@ jobs:
     needs: jar
     # Xcode 26 builds the Simulator reader; the driver accepts Xcode 26 up to 28.
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write # the OIDC token whose identity Sigstore certifies for the attestation
@@ -111,6 +113,10 @@ jobs:
         with:
           name: agent-android-jar
           path: ${{ runner.temp }}/jar
+      - name: Check developer tools (macOS; no timed benchmarks)
+        env:
+          SKIP_AGENT_BUILD: "1"
+        run: scripts/check-devtools.sh
       - name: Build
         env:
           MOBIPILOT_RELEASE: ${{ env.TAG }}

@@ -71,15 +71,132 @@ fn no_confirm_leaves_the_alert_in_front() {
 }
 
 #[test]
-fn a_url_nothing_handles_fails_with_no_handler() {
+fn explicit_driver_rejection_is_no_handler_even_with_a_destination() {
     for fake in ["android", "ios"] {
         let env = TestEnv::start(fake);
         let reply = env
-            .cli(&["--json", "link", "nothing-registers-this://x"])
+            .cli(&[
+                "--json",
+                "link",
+                "fixture://system",
+                "--app",
+                "not.a.fixture",
+                "--wait-for",
+                "#system-permission",
+            ])
             .failed()
             .json();
         assert_eq!(reply["code"], "no_handler", "{fake}: {reply}");
+        assert_ne!(reply["data"]["delivery"], "accepted", "{reply}");
     }
+}
+
+#[test]
+fn accepted_without_an_observed_effect_is_not_a_driver_rejection() {
+    let env = TestEnv::start("ios");
+    let reply = env
+        .cli(&["--json", "link", "nothing-registers-this://x"])
+        .failed()
+        .json();
+    assert_eq!(reply["code"], "link_unconfirmed", "{reply}");
+    assert_eq!(reply["data"]["delivery"], "accepted", "{reply}");
+    assert_eq!(reply["data"]["observation"], "unchanged", "{reply}");
+}
+
+#[test]
+fn waiting_for_a_marker_succeeds_on_the_screen_already_in_front() {
+    let env = TestEnv::start("ios");
+    env.cli(&["link", "fixture://system"]).ok();
+    let reply = env
+        .cli(&[
+            "--json",
+            "link",
+            "fixture://system",
+            "--app",
+            APP,
+            "--wait-for",
+            "#system-permission",
+        ])
+        .ok()
+        .json();
+    assert_eq!(reply["data"]["app"], APP, "{reply}");
+    assert_eq!(reply["data"]["confirmed"], false, "{reply}");
+    assert!(
+        reply["data"]["snapshot"]
+            .as_str()
+            .unwrap()
+            .contains("system-permission"),
+        "{reply}"
+    );
+}
+
+#[test]
+fn a_delayed_first_use_alert_and_destination_are_observed_with_one_link() {
+    // Both the alert and its eventual route appear after the one-second
+    // first-effect watch. The link itself is sent only once.
+    let env = TestEnv::start_with("ios", &[("MOBIPILOT_FAKE_LATENCY_MS", "1400")]);
+    let reply = env
+        .cli(&[
+            "--json",
+            "link",
+            "fixture://system",
+            "--wait-for",
+            "#system-permission",
+            "--timeout",
+            "8000",
+        ])
+        .ok()
+        .json();
+    assert_eq!(reply["data"]["confirmed"], true, "{reply}");
+    assert_eq!(reply["data"]["app"], APP, "{reply}");
+    assert!(
+        reply["data"]["snapshot"]
+            .as_str()
+            .unwrap()
+            .contains("system-permission"),
+        "{reply}"
+    );
+    assert!(
+        reply["data"]["elapsedMs"].as_f64().unwrap() >= 1000.0,
+        "{reply}"
+    );
+}
+
+#[test]
+fn an_unrelated_screen_change_does_not_satisfy_the_destination() {
+    let env = TestEnv::start("ios");
+    let reply = env
+        .cli(&[
+            "--json",
+            "link",
+            "fixture://list",
+            "--wait-for",
+            "#system-permission",
+            "--timeout",
+            "1500",
+        ])
+        .failed()
+        .json();
+    assert_eq!(reply["code"], "link_unconfirmed", "{reply}");
+    assert_eq!(reply["data"]["delivery"], "accepted", "{reply}");
+    assert_eq!(
+        reply["data"]["observation"], "target_not_observed",
+        "{reply}"
+    );
+    assert_eq!(reply["data"]["waitFor"], "#system-permission", "{reply}");
+    assert!(env.cli(&["snapshot", "-i"]).ok().stdout.contains("row-"));
+}
+
+#[test]
+fn transient_refs_are_refused_before_the_first_link_is_dispatched() {
+    let env = TestEnv::start("ios");
+    let reply = env
+        .cli(&["--json", "link", "fixture://system", "--wait-for", "@e1"])
+        .failed()
+        .json();
+    assert_eq!(reply["code"], "invalid_argument", "{reply}");
+    let first = env.cli(&["--json", "link", "fixture://system"]).ok().json();
+    assert_eq!(first["data"]["confirmed"], true, "{first}");
 }
 
 #[test]

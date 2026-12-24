@@ -451,7 +451,7 @@ fn drivers_check(daemon: &Result<Value, String>) -> Check {
             "drivers",
             Status::Warn,
             format!("no device driver is registered in this build{absent}"),
-            "set MOBIPILOT_FAKE_TARGETS=android to try the commands on a fake target",
+            "enable a device driver; for fixture tests, build the daemon with --features fake-driver before setting MOBIPILOT_FAKE_TARGETS",
         );
     }
     check(
@@ -1269,7 +1269,7 @@ impl System {
     /// The daemon's data for `command`, an action without parameters.
     fn ask(&self, command: wire::Command) -> Result<Value, String> {
         let request = request::bare(command, &self.session, client::request_id());
-        match client::call(&self.endpoint, &request::line(&request)) {
+        match client::call_typed(&self.endpoint, &request) {
             Ok(reply) if reply.success => Ok(reply.data),
             Ok(reply) => Err(reply
                 .error

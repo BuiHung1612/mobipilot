@@ -33,8 +33,7 @@ echo "      a release made here carries no build attestation." >&2
 [ -z "$(git status --porcelain)" ] || { echo "the working tree has uncommitted changes" >&2; exit 1; }
 git fetch -q origin main
 git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not pushed to origin/main" >&2; exit 1; }
-[ "$(gh run list --workflow CI --commit "$sha" --status success --json databaseId --jq length)" -gt 0 ] ||
-  { echo "CI has not passed on $sha" >&2; exit 1; }
+GH_REPO="$repo" scripts/require-release-ci.sh "$sha"
 
 have_release() { gh release view "$tag" >/dev/null 2>&1; }
 sum_of() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }

@@ -30,24 +30,13 @@ pub(in crate::handlers) fn press(
     if !outcome.accepted {
         return Err(rejected("key"));
     }
-    if hiding {
-        target
-            .mirror
-            .run_until(Instant::now() + Duration::from_millis(150))?;
-        target.mirror.reread_now()?;
-        if keyboard_up(target)? {
-            let mut tried = vec![format!("the {actual} key")];
-            if let Some(hid) = hide_keyboard_otherwise(target, &mut tried)? {
-                return Ok(Success::new(json!({"pressed": key, "hid": hid})));
-            }
-            return Err(Failure::new(
-                "keyboard_still_visible",
-                format!(
-                    "the keyboard did not hide after {}; inspect snapshot -i and use the app's explicit close control; no Return/submit key was sent",
-                    tried.join(", then ")
-                ),
-            ));
-        }
+    if hiding && !keyboard_hidden_after_key(target)? {
+        return Err(Failure::new(
+            "keyboard_still_visible",
+            format!(
+                "the keyboard is still visible after the {actual} key; no tap, swipe or Return/submit key was sent. Inspect snapshot -i and use the app's explicit keyboard close control if available"
+            ),
+        ));
     }
     Ok(Success::new(
         json!({"pressed": key, "code": code.code, "meta": code.meta}),

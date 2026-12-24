@@ -356,6 +356,9 @@ pub struct Open {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Link {
     pub linked: String,
+    /// Explicit destination predicate matched; URL delivery by itself is not proof.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub destination_matched: bool,
     pub target: String,
     /// The app in front once the screen settled, or the system UI that
     /// owns the foreground.
@@ -364,8 +367,8 @@ pub struct Link {
     pub confirmed: bool,
     /// Whether the screen settled.
     pub settled: bool,
-    /// The link changed nothing on screen (only with `expectNoop`; without
-    /// it a no-op is `no_handler` on iOS).
+    /// No visible change was observed. On iOS with neither `expectNoop`
+    /// nor a matched destination marker, the result is `link_unconfirmed`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub noop: bool,
     /// From the delivery until the screen settled.

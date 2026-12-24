@@ -494,15 +494,44 @@ fn criterion_s_version_comes_from_the_lock_file() {
 
 #[test]
 fn the_runner_names_every_suite_s_bench_target_and_passes_noplot_and_the_filter() {
+    let root = checkout("micro-arguments");
+    let runner = CargoBench::new(&root);
     assert_eq!(
-        CargoBench::args(None).join(" "),
+        runner.args(None).join(" "),
         "bench --workspace --bench codec --bench mirror --bench daemon --bench frames --bench mcp -- --noplot"
     );
     assert_eq!(
-        CargoBench::args(Some("protocol/decode")).join(" "),
+        runner.args(Some("protocol/decode")).join(" "),
         "bench --workspace --bench codec --bench mirror --bench daemon --bench frames --bench mcp -- --noplot \
          protocol/decode"
     );
+    // A new head must not leak its feature flag to an older base in the same A/B run.
+    let daemon = root.join("crates/daemon");
+    fs::create_dir_all(&daemon).unwrap();
+    fs::write(daemon.join("Cargo.toml"), "[features]\nfake-driver = []\n").unwrap();
+    assert!(
+        runner
+            .args(None)
+            .windows(3)
+            .any(|v| v == ["--features", "mobipilot-daemon/fake-driver", "--"])
+    );
+    fs::write(
+        daemon.join("Cargo.toml"),
+        "[features]\nfake-driver = []\nbenchmarks = []\n",
+    )
+    .unwrap();
+    assert!(
+        runner
+            .args(None)
+            .windows(3)
+            .any(|v| v == ["--features", "benchmarks", "--"])
+    );
+    fs::write(
+        daemon.join("Cargo.toml"),
+        "[dependencies]\nfake-driver = {}\n",
+    )
+    .unwrap();
+    assert!(!runner.args(None).iter().any(|v| v == "--features"));
 }
 
 // The comparison against the committed baseline.

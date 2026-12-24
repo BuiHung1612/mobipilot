@@ -82,6 +82,7 @@ const REQUESTS: [Expected; 27] = [
             "app",
             "noConfirm",
             "expectNoop",
+            "waitFor",
             "treeOnly",
             "timeout",
         ],

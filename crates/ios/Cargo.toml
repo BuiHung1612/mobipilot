@@ -45,6 +45,6 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "time", "sync", "ma
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 libc = "0.2"
 mobipilot-ios-runner = { version = "0.1.0-alpha.1", path = "../../agent-ios" }
-mobipilot-mirror = { version = "0.1.0-alpha.1", path = "../mirror" }
+mobipilot-mirror = { version = "0.1.0-alpha.1", path = "../mirror", features = ["test-support"] }
 mobipilot-simulator = { version = "0.1.0-alpha.1", path = "../simulator", default-features = false, features = ["jpeg-encoder", "reader"] }
 ns-keyed-archive = "0.1.5"

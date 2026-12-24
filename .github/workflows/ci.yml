@@ -49,6 +49,7 @@ jobs:
       contents: read
     outputs:
       code: ${{ steps.classify.outputs.code }}
+      devtools: ${{ steps.classify.outputs.devtools }}
       artifacts: ${{ steps.classify.outputs.artifacts }}
       apple: ${{ steps.classify.outputs.apple }}
       linux: ${{ steps.classify.outputs.linux }}
@@ -72,15 +73,16 @@ jobs:
           base=
           if [ "$EVENT" = pull_request ]; then base=HEAD^1; elif [ "$EVENT" = push ]; then base=$BEFORE; fi
           if [ -n "$base" ] && code=$(scripts/ci-changes.sh "$base" HEAD) \
+            && devtools=$(scripts/ci-changes.sh "$base" HEAD devtools) \
             && artifacts=$(scripts/ci-changes.sh "$base" HEAD artifacts) \
             && apple=$(scripts/ci-changes.sh "$base" HEAD apple) \
             && linux=$(scripts/ci-changes.sh "$base" HEAD linux) \
             && macos=$(scripts/ci-changes.sh "$base" HEAD macos); then
             # A push to main checks both platforms; a pull request, only those its paths touch.
             if [ "$EVENT" = push ]; then linux=linux=true; macos=macos=true; fi
-            printf '%s\n%s\n%s\n%s\n%s\n' "$code" "$artifacts" "$apple" "$linux" "$macos" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$code" "$devtools" "$artifacts" "$apple" "$linux" "$macos" >> "$GITHUB_OUTPUT"
           else
-            printf 'code=true\nartifacts=true\napple=true\nlinux=true\nmacos=true\n' >> "$GITHUB_OUTPUT"
+            printf 'code=true\ndevtools=true\nartifacts=true\napple=true\nlinux=true\nmacos=true\n' >> "$GITHUB_OUTPUT"
           fi
 
   audit:
@@ -186,7 +188,7 @@ jobs:
       - name: Install JDK 21 and Kotlin 2.4.20 for the Android agent
         # kotlin installs the kotlin-compiler zip of JetBrains' release, whose SHA-256 mise checks;
         # the action caches both installs. TODO: Socket Firewall does not wrap mise.
-        uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.9.7
           mise_toml: |
@@ -230,12 +232,11 @@ jobs:
           echo "$NEXTEST_SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum -c -
           mkdir -p "$HOME/.cargo/bin"
           tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin"
-      - name: Test the workspace and the scripts
-        # just build, above, built the CLI and the daemon the bench tests run; under cargo-nextest each
-        # test would otherwise run its own cargo build (crates/bench/tests/common/mod.rs).
-        env:
-          MOBIPILOT_TESTS_PREBUILT: "1"
+      - name: Test all product crates, drivers and repo contracts
         run: just test-fast scripts-test
+      - name: Check developer tools when their inputs change
+        if: needs.changes.outputs.devtools != 'false'
+        run: just devtools-check
       - name: Build the Android agent, check its codec and build the Compose fixture
         # Only when the diff touches what builds them; the daemon embeds the agent in the build above.
         if: ${{ needs.changes.outputs.artifacts != 'false' }}
@@ -346,7 +347,7 @@ jobs:
           echo "$NEXTEST_SHA256  $RUNNER_TEMP/nextest.tar.gz" | shasum -a 256 -c -
           mkdir -p "$HOME/.cargo/bin"
           tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin"
-      - name: Test the workspace and the scripts
+      - name: Test all product crates, drivers and repo contracts
         if: steps.xcode.outputs.available == 'true'
         # This job builds and tests the iPhone driver (crates/ios, on its fake device) and the
         # runner's crate (agent-ios, on the host); their device tests skip without
@@ -354,8 +355,12 @@ jobs:
         # runner's signed bundle and the Android agent, which the Linux job builds.
         env:
           SKIP_AGENT_BUILD: "1"
-          MOBIPILOT_TESTS_PREBUILT: "1"
         run: just test-fast scripts-test
+      - name: Check developer tools when their inputs change
+        if: steps.xcode.outputs.available == 'true' && needs.changes.outputs.devtools != 'false'
+        env:
+          SKIP_AGENT_BUILD: "1"
+        run: just devtools-check
       - name: Build the Apple-side fixtures
         # Only when the diff touches fixtures/ or agent-ios/ (scripts/ci-changes.sh apple): about six
         # minutes, and nothing else builds them. Without MOBIPILOT_IOS_TEAM the device builds skip.

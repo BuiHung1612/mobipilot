@@ -159,7 +159,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "batch",
         action: "batch",
-        description: "Run several tools in order in one call, as `steps` of `{tool, ...that tool's arguments}`, and answer with each step's result and the screen's delta after the last; it stops at the first failure, and a step's `expect` or `expectGone` text that does not show is one. Use it for steps you can plan without reading the screen between them.",
+        description: "Run several tools in order in one call, as `steps` of `{tool, ...that tool's arguments}`, and answer with each step's result and the screen's delta after the last; it stops at the first failure, and a step's `expect` or `expectGone` text that does not show is one. Use it for steps you can plan without reading the screen between them. A final checkpoint can verify a named case and perform at most one declared recovery tap.",
         effect: Effect::Acts,
         parameters: batch_parameters,
         reply: None,
@@ -276,7 +276,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "link",
         action: "link",
-        description: "Open a URL, a deep link such as `myapp://orders` or an `https` link, in the target: an iOS Simulator's `Open in` alert is confirmed unless `noConfirm`, the screen settles, and the reply is the interactive listing with the app in front; `no_handler` when no app handles the URL or it changes nothing (`expectNoop: true` makes no change the success, a change `unexpected_change`).",
+        description: "Open a URL once, then settle and list the foreground screen. On iOS the Open in alert is confirmed unless noConfirm. Only a driver rejection for lack of a handler is no_handler. An accepted iOS URL with no observed change is link_unconfirmed: inspect or wait, do not resend. Use waitFor (e.g. id=orders-title) to require a visible destination even if already open, or expectNoop to require no change.",
         effect: Effect::Acts,
         parameters: schema::<wire::Link>,
         reply: Some(reply_schema::<wire::reply::Link>),
@@ -442,14 +442,47 @@ fn batch_parameters() -> Arc<JsonObject> {
                 "type": "array",
                 "minItems": 1,
                 "items": {
-                    "type": "object",
-                    "properties": {"tool": {"type": "string", "enum": names}},
-                    "required": ["tool"],
-                    "additionalProperties": true,
+                    "oneOf": [{
+                        "type": "object",
+                        "properties": {"tool": {"type": "string", "enum": names}},
+                        "required": ["tool"],
+                        "additionalProperties": true
+                    }, {
+                        "description": "Terminal checkpoint on the batch's explicit device/session. With trigger, all outcome markers must be absent before one trigger tap; recovery may tap one button after its needs_agent marker appears. Without trigger, observe existing state and never tap.",
+                        "type": "object",
+                        "required": ["tool", "app", "cases"],
+                        "properties": {
+                            "tool": {"const": "checkpoint"},
+                            "app": {"type":"string"},
+                            "trigger": {"type":"string", "description":"Exact #id of a reversible, local trigger button; never payment, order submission, or external authentication."},
+                            "cases": {
+                                "type":"array", "minItems":2, "maxItems":6,
+                                "items":{
+                                    "type":"object", "required":["name","selector","verdict"],
+                                    "properties":{
+                                        "name":{"type":"string"},
+                                        "selector":{"type":"string","description":"An exact #id of a visible positive marker in the expected app."},
+                                        "verdict":{"enum":["pass","fail","needs_agent"]}
+                                    },
+                                    "additionalProperties":false
+                                }
+                            },
+                            "recovery":{
+                                "type":"object", "required":["on","selector"],
+                                "properties":{
+                                    "on":{"type":"string","description":"Name of a needs_agent case."},
+                                    "selector":{"type":"string","description":"Exact #id of the single local recovery button."}
+                                },
+                                "additionalProperties":false
+                            },
+                            "timeout":{"type":"integer","minimum":1,"maximum":30000,"default":5000}
+                        },
+                        "additionalProperties": false
+                    }]
                 },
             },
             "bail": {
-                "description": "Stop at the first failing step; false runs the steps after it too.",
+                "description": "Stop at the first failing step. false continues ordinary failures, but a failed guard or unknown delivery always stops.",
                 "type": "boolean",
                 "default": true,
             },
@@ -524,6 +557,10 @@ impl Call {
     pub fn waits_for(&self) -> String {
         let string = |key: &str| self.line.get(key).and_then(Value::as_str);
         let flag = |key: &str| self.line.get(key) == Some(&Value::Bool(true));
+        // Progress may be sent before the daemon has redacted its reply.
+        if flag("secret") {
+            return "private text to be entered".to_owned();
+        }
         if let Some(until) = string("until") {
             return format!("{until:?} to come into view");
         }
@@ -632,14 +669,6 @@ impl Tool {
         definition
     }
 
-    /// The tool's own flag `name`, if it has one.
-    fn own(&self, name: &str) -> Option<&'static str> {
-        self.changes.iter().find_map(|change| match *change {
-            Change::Own(own, _) if own == name => Some(own),
-            _ => None,
-        })
-    }
-
     /// The names in `arguments` the tool does not take, sorted, so that a
     /// misspelled parameter is refused instead of dropped and its default
     /// used in its place. `definition`'s properties are everything a call
@@ -666,57 +695,44 @@ impl Tool {
     pub fn call(
         &self,
         definition: &rmcp::model::Tool,
-        arguments: &JsonObject,
+        mut line: JsonObject,
         session: &str,
         cwd: &Path,
         bound: Duration,
     ) -> Call {
+        // Start with the owned object, retaining malformed *values* so the daemon
+        // remains authoritative for their error/code. In particular, an invalid
+        // named session must never silently become the caller's default session.
         let listed = definition.input_schema.get("properties");
-        let takes = |name: &str| listed.and_then(|p| p.get(name)).is_some();
-        let mut line = Map::new();
-        let mut flags = Vec::new();
-        let mut after = After::default();
+        line.retain(|name, value| !value.is_null() && listed.and_then(|p| p.get(name)).is_some());
+        if let Some(selector) = line.remove(SELECTOR) {
+            line.insert(TARGET.to_owned(), selector);
+        }
+        let session = match line.entry("session").or_insert_with(|| session.into()) {
+            Value::String(named) if !named.is_empty() => Some(named.clone()),
+            _ => None,
+        };
         line.insert("id".to_owned(), cli::client::request_id().into());
         line.insert("action".to_owned(), self.action.into());
-        let session = match arguments.get("session") {
-            None | Some(Value::Null) => Some(session.to_owned()),
-            Some(Value::String(named)) if !named.is_empty() => Some(named.clone()),
-            // The daemon refuses a session that is no string, or empty.
-            Some(other) => {
-                line.insert("session".to_owned(), other.clone());
-                None
-            }
-        };
-        if let Some(session) = &session {
-            line.insert("session".to_owned(), session.clone().into());
-        }
-        for (name, value) in arguments {
-            if name == "session" || !takes(name) || value.is_null() {
-                continue;
-            }
-            if self.changes.contains(&Change::After) {
-                let text = value.as_str().map(str::to_owned);
-                match name.as_str() {
-                    "expect" => after.expect = text,
-                    "expectGone" => after.gone = text,
-                    "snapshot" => after.snapshot = *value == Value::Bool(true),
-                    _ => {}
-                }
-                if matches!(name.as_str(), "expect" | "expectGone" | "snapshot") {
-                    continue;
-                }
-            }
-            if let Some(flag) = self.own(name) {
-                if *value == Value::Bool(true) {
-                    flags.push(flag);
-                }
-                continue;
-            }
-            let key = if name == SELECTOR { TARGET } else { name };
-            line.insert(key.to_owned(), value.clone());
-        }
+
+        let mut flags = Vec::new();
+        let mut after = After::default();
         for change in self.changes {
             match *change {
+                Change::Own(name, _) => {
+                    if line.remove(name) == Some(Value::Bool(true)) {
+                        flags.push(name);
+                    }
+                }
+                Change::After => {
+                    let take_text = |value: Option<Value>| match value {
+                        Some(Value::String(text)) => Some(text),
+                        _ => None,
+                    };
+                    after.expect = take_text(line.remove("expect"));
+                    after.gone = take_text(line.remove("expectGone"));
+                    after.snapshot = line.remove("snapshot") == Some(Value::Bool(true));
+                }
                 // The daemon rejects `scope` with `delta`, so a scoped
                 // snapshot is a plain listing unless the call asked for delta.
                 Change::On("delta") if line.contains_key("scope") => {}
@@ -788,7 +804,7 @@ mod tests {
             .expect("a tool");
         let mut call = tool.call(
             &tool.definition(false),
-            &arguments(value),
+            arguments(value),
             "mcp-1",
             Path::new("/work"),
             Duration::from_secs(12),
@@ -876,6 +892,23 @@ mod tests {
             json!({"action": "click", "session": "mcp-1"}),
             "force is open's alone, and platform no tool's"
         );
+    }
+
+    #[test]
+    fn moving_arguments_preserves_invalid_named_sessions_and_updates_only_projected_keys() {
+        for bad in [json!(""), json!(2), json!({"unexpected": "session"})] {
+            let result = call("click", json!({"session":bad, "selector":"#ok"}));
+            assert_eq!(result.session, None);
+            assert_eq!(result.line.get("session"), Some(&bad));
+            assert_eq!(result.line.get("target"), Some(&json!("#ok")));
+        }
+        let result = call(
+            "click",
+            json!({"session":null, "expect":"Done", "selector":"#ok"}),
+        );
+        assert_eq!(result.session.as_deref(), Some("mcp-1"));
+        assert_eq!(result.after.expect.as_deref(), Some("Done"));
+        assert!(!result.line.contains_key("expect") && !result.line.contains_key("selector"));
     }
 
     #[test]
@@ -985,6 +1018,26 @@ mod tests {
         let gone = call("press", json!({"key": "Back", "expectGone": "Cart"}));
         assert_eq!(gone.after.expectation(), Some(("Cart", true)));
         assert!(call("wait", json!({"settle": true})).after.is_empty());
+    }
+
+    #[test]
+    fn secret_input_never_appears_in_progress_messages() {
+        for (tool, args) in [
+            (
+                "type",
+                json!({"text": "private-test-value", "secret": true}),
+            ),
+            (
+                "fill",
+                json!({"selector": "#field", "text": "private-test-value", "secret": true}),
+            ),
+        ] {
+            assert_eq!(call(tool, args).waits_for(), "private text to be entered");
+        }
+        assert_eq!(
+            call("wait", json!({"text": "Welcome"})).waits_for(),
+            "the text \"Welcome\""
+        );
     }
 
     #[test]

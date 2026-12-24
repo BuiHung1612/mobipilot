@@ -11,7 +11,7 @@
 //! as soon as frames change until a read shows the field's text changed.
 //!
 //! The crate holds no device code. Drivers implement the traits in
-//! [`backend`]; [`testing`] provides a scripted fake target.
+//! [`backend`]; the `test-support` feature provides a scripted fake target.
 
 pub mod backend;
 mod delta;
@@ -27,6 +27,7 @@ mod replica;
 mod roles;
 mod settle;
 mod snapshot;
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 mod timestamps;
 mod verdict;

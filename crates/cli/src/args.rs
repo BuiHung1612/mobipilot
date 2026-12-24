@@ -197,11 +197,12 @@ Delivers the URL to the target, waits for the screen to settle (up to 3000 ms;
 prints a verdict line naming the app in front, then the interactive listing
 with refs, as snapshot -i does. On an iOS Simulator the first link of a scheme
 per install raises SpringBoard's Open in alert: it is confirmed unless
---no-confirm, and the verdict line says so (confirmed in --json). A URL no
-app handles, or one that changes nothing, fails with no_handler, unless
---expect-noop says no change is the expected result (then it succeeds with
-noop true, and a link that does change the screen fails with
-unexpected_change); a string that is no URL, with
+--no-confirm, and the verdict line says so (confirmed in --json). Only an
+explicit refusal for lack of a handler is no_handler. An accepted iOS URL
+with no observed change is link_unconfirmed: inspect or wait, do not resend.
+--wait-for SELECTOR requires a visible destination (even if already there);
+--expect-noop instead expects no change and fails with unexpected_change if
+the screen changes; a string that is no URL, with
 invalid_argument. On a physical iPhone a URL goes to the app in front, or to
 --app, and an http or https address with neither goes to Safari. The app in front becomes the session's app, as after open.
 
@@ -699,9 +700,12 @@ pub struct LinkArgs {
     /// Leave iOS's Open in alert in front instead of confirming it
     #[arg(long)]
     pub no_confirm: bool,
-    /// The link should change nothing: succeed when nothing changed (not no_handler), fail with unexpected_change when something did
+    /// Expect no visible change after the OS accepts the URL
     #[arg(long)]
     pub expect_noop: bool,
+    /// Require a visible destination marker (e.g. id=orders-title) within the link timeout; never resend the URL
+    #[arg(long, value_name = "SELECTOR", conflicts_with = "expect_noop")]
+    pub wait_for: Option<String>,
     /// Settle on tree changes alone, ignoring frames, as wait --tree-only does (for screens whose animations keep the frames changing)
     #[arg(long)]
     pub tree_only: bool,
@@ -1121,6 +1125,15 @@ pub struct BatchArgs {
     /// Stop at the first command that fails
     #[arg(long)]
     pub bail: bool,
+    /// Save a private local bundle with metadata from the first failed step
+    #[arg(long, value_name = "DIR")]
+    pub evidence_dir: Option<PathBuf>,
+    /// Include one screenshot when the failed step's target can be identified (may contain sensitive UI)
+    #[arg(long, requires = "evidence_dir")]
+    pub evidence_screenshot: bool,
+    /// Include bounded device logs since the session's last action (may contain sensitive data)
+    #[arg(long, requires = "evidence_dir")]
+    pub evidence_logs: bool,
     /// Commands as quoted strings, such as "snapshot -i"; without any, a JSON array of argv arrays on stdin
     #[arg(value_name = "COMMAND")]
     pub commands: Vec<String>,
