@@ -92,6 +92,33 @@ const EMPTY_WAIT: Duration = Duration::from_secs(1);
 /// the Expo fixture's 1,522 to 1,608.
 const REST: Duration = Duration::from_millis(60);
 
+/// How long `doctor` waits for CoreSimulator: its service took over 30 s to
+/// answer first on a fresh CI Mac, longer than a client waits for a reply.
+const DOCTOR_WAIT: Duration = Duration::from_secs(10);
+
+/// What `work` returns, or `None` when it takes longer than `wait`; it then
+/// runs on in its thread.
+fn within<T: Send + 'static>(
+    wait: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (done, result) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = done.send(work());
+    });
+    result.recv_timeout(wait).ok()
+}
+
+/// The one row `doctor` shows when the driver has no table to give.
+fn driver_row(status: &str, note: String) -> Vec<CompatibilityRow> {
+    vec![CompatibilityRow {
+        subject: "Simulator driver".to_owned(),
+        feature: "CoreSimulator of the selected Xcode".to_owned(),
+        status: status.to_owned(),
+        note: Some(note),
+    }]
+}
+
 /// The Simulator driver's swipe from `from` to `to` over `duration`,
 /// released as `release` says.
 fn swipe(from: Point, to: Point, duration: Duration, release: Release) -> Swipe {
@@ -142,20 +169,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) struct SimulatorDevices {
     /// The driver, opened on first use: loading CoreSimulator costs about
     /// 330 ms, which a daemon that never lists a Simulator does not pay.
-    driver: Mutex<Option<Arc<SimulatorDriver>>>,
+    driver: Arc<Mutex<Option<Arc<SimulatorDriver>>>>,
     preferences: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 impl SimulatorDevices {
     pub(crate) fn new() -> SimulatorDevices {
         SimulatorDevices {
-            driver: Mutex::new(None),
+            driver: Arc::default(),
             preferences: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 
     fn driver(&self) -> Result<Arc<SimulatorDriver>, DriverError> {
-        let mut slot = lock(&self.driver);
+        SimulatorDevices::open(&self.driver)
+    }
+
+    /// The driver in `slot`, opened if it is not yet.
+    fn open(
+        slot: &Mutex<Option<Arc<SimulatorDriver>>>,
+    ) -> Result<Arc<SimulatorDriver>, DriverError> {
+        let mut slot = lock(slot);
         if let Some(driver) = slot.as_ref() {
             return Ok(Arc::clone(driver));
         }
@@ -290,17 +324,21 @@ impl Driver for SimulatorDevices {
     }
 
     fn compatibility(&self) -> Vec<CompatibilityRow> {
-        match self
-            .driver()
-            .and_then(|driver| driver.compatibility().map_err(|e| error(&e)))
-        {
-            Ok(table) => doctor_rows(&table),
-            Err(failure) => vec![CompatibilityRow {
-                subject: "Simulator driver".to_owned(),
-                feature: "CoreSimulator of the selected Xcode".to_owned(),
-                status: "unsupported".to_owned(),
-                note: Some(failure.message),
-            }],
+        let slot = Arc::clone(&self.driver);
+        let table = within(DOCTOR_WAIT, move || {
+            SimulatorDevices::open(&slot)
+                .and_then(|driver| driver.compatibility().map_err(|e| error(&e)))
+        });
+        match table {
+            Some(Ok(table)) => doctor_rows(&table),
+            Some(Err(failure)) => driver_row("unsupported", failure.message),
+            None => driver_row(
+                "unknown",
+                format!(
+                    "CoreSimulator did not answer within {} s and may still be starting; run doctor again",
+                    DOCTOR_WAIT.as_secs()
+                ),
+            ),
         }
     }
 }
@@ -1802,6 +1840,16 @@ mod tests {
         let gone = error(&simulator::Error::NotFound { target: "X".into() });
         assert_eq!(gone.code, "not_found");
         assert!(!gone.retryable);
+    }
+
+    #[test]
+    fn doctor_stops_waiting_for_work_that_does_not_answer() {
+        assert_eq!(within(Duration::from_secs(30), || 7), Some(7));
+        let (_open, held) = std::sync::mpsc::channel::<()>();
+        assert_eq!(
+            within(Duration::from_millis(20), move || held.recv().is_ok()),
+            None
+        );
     }
 
     #[test]
