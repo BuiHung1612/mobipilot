@@ -11,6 +11,7 @@ Architecture and reliability update. Locally verified with the host-side test su
 - **Batch checkpoint**: bounded semantic outcomes and one explicitly declared recovery, with fresh scoped UI evidence. Refusal, ambiguous outcomes and lost acknowledgements stop execution.
 - **Diagnostics**: selector repair suggestions are non-mutating; opt-in terminal trace and failure evidence preserve dispatch/verification distinctions and redact secret input, including escaped values.
 - **Mobile reliability**: distinguish accepted-but-unconfirmed deep links from actual OS refusal; avoid blind iOS keyboard-dismiss taps; correct Android active application window classification at one-pixel display edges.
+- **Doctor on a cold Mac**: `doctor` waits at most 10 s for CoreSimulator, then answers with an `unknown` row that says so. It had no bound, so on a Mac whose Simulator service was still starting the client timed out with no reply.
 - **Lean release and CI**: fake driver is opt-in; benchmark harness and Criterion are excluded from the default product build/test graph but remain separately checked. CLI requests serialize directly, and MCP reuses owned arguments. Release requires verified Linux and macOS product tests on the exact commit.
 - **Dependency maintenance**: imported applicable upstream updates and regenerated notices/skills.
 
