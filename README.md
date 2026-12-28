@@ -11,53 +11,7 @@ A daemon keeps a live mirror of each attached screen (windows, accessibility tre
 
 ## Fork notice
 
-Mobipilot is a renamed fork of [gesposito/mobile-agent](https://github.com/gesposito/mobile-agent). All of the design and the code are the original author's work; thank you for building it and releasing it under the MIT License. This fork renames it, to avoid a clash with the original, adds a CI build that publishes ready-made binaries, so that a machine installs them instead of compiling Rust, and the changes below. The fork maintains its own rollout and selectively ports applicable upstream updates; its release flow is `.github/workflows/release.yml`.
-
-### Changes from the original
-
-Each change is recorded in the git history and [CHANGELOG.md](CHANGELOG.md). For measured results, see [Benchmarks](#benchmarks).
-
-- **Fewer agent turns.** The MCP server has a `batch` tool that runs planned steps in order, stops at the first failure and returns the screen's delta in the same call. Action tools also take `expect`, `expectGone` and `snapshot` so an agent can verify an action and get the screen without another tool call.
-- **Bounded batch checkpoints and failure diagnostics.** An opt-in [MCP checkpoint](docs/reference.md#batch-checkpoints-mcp) can distinguish named outcomes and take one declared recovery tap without another model turn. CLI batches can save [local failure evidence](docs/reference.md#local-batch-failure-evidence), and failed element actions can offer an [inspect-only selector repair](docs/reference.md#selector-repair).
-- **Frame streams.** Android can use scrcpy and supported iPhones can use macOS camera capture. A frame change can signal motion before the accessibility tree updates, but it does not verify the result. See [frame measurements and limits](docs/reference.md#frames-on-or-off).
-- **Android fixes.** The screen's size is read from the default display, not scrcpy's capture display (wrong screenshot scale and scroll strokes before), and scrcpy's frames never extend a settle's quiet window.
-- **Acting more reliably.** Refs are re-verified before a click or fill; `ambiguous_match` names the click that picks each candidate; a stale ref says what removed it; `type --verify-each` retries a dropped key; `fill` focuses the requested field with the keyboard open; `fill` reads the field at once after the keys.
-- **More ways to select and tap.** `nth=` and `text=Name#2` pick the nth match; `role=` combines with text; `tap --pixels` and `tap --points` tell screenshot pixels from device points; deep-link URLs have their spaces encoded.
-- **Waits and settling.** `wait --stable` waits on the tree alone; `wait` takes several `--text` values at once; `wait` for an element or text lists the screen it found, with `--gone`; a settle ignores the caret, holds for new spinners and reports its re-reads; `click --expect-transient` sees a toast before it is gone.
-- **Snapshots and keyboards.** Snapshots warn of a modal covering the page and of a visible keyboard, and `snapshot --hints` names unnamed controls; `keyboard status` and `keyboard hide`; `alert accept|dismiss` needs an exact button label; `permission grant|reset` is scoped to one app.
-- **Sessions and tracing.** A device gets a session of its own by default, so refs, claims and cancel do not cross; a batch keeps an explicit session; `--trace` appends redacted JSONL request timings; errors carry a `Next:` step.
-- **Batch files and timing.** `batch --file` reads argv arrays or command strings; `--ms` and `sleep` work inside a batch; `type --delay` paces keys; `--record FILE` writes the actions that succeeded as a batch file with stable selectors and `${VAR}` placeholders for any text not shown to be plain (`--record-as`), and `batch --file` replays it (Reference).
-- **iPhone and Simulator.** `get page` reads Safari's page text on a Simulator through the Web Inspector; the camera path for iPhone frames allows screen-capture devices before the first AVFoundation use (it listed no phone without that).
-- **Install and agent docs.** A Homebrew tap (`brew install mobipilot`) updated by each release, and `AGENTS.md` for agents: new-machine install, parallel runs, when to batch, and when to turn frames on or off.
-- **Release candidate.** CLI and MCP action receipts distinguish dispatch, postcondition verification, and available screen evidence. `link --wait-for` (`waitFor` over MCP) checks the destination without resending the URL. On iOS, `keyboard hide` sends Escape instead of falling back to a tap or swipe, and reports if the keyboard stays visible. The [opt-in terminal trace](docs/reference.md#terminal-action-trace) records action outcomes and timings without screen text or input values.
-
-## Benchmarks
-
-### Wireless Android: CLI call pattern (2026-12-23)
-
-Ten interleaved pairs on the same candidate build over wireless ADB. The app and daemon were warm. Wall time includes the CLI, UI response, and guard checks, but excludes cold startup and model time.
-
-| Call pattern | CLI invocations | Median flow wall time |
-|---|---:|---:|
-| Separate commands | 3 | 578.53 ms |
-| One batch | 1 | 522.47 ms |
-
-Batching saved two invocations and 56.06 ms (9.7%) in this pilot. This compares how the same build is driven, not two releases.
-
-### Candidate vs. 0.1.0-alpha.11 (2026-12-23)
-
-Twelve paired runs on the same Redmi K70 Pro over wireless ADB, alternating build order after warm-up. Both builds ran one CLI batch through a local search error and Retry, ending at `Found: Sample Rose`. No live backend or model was used.
-
-| Build | Verified | Median flow wall time |
-|---|---:|---:|
-| Homebrew 0.1.0-alpha.11 | 12/12 | 509.704 ms |
-| Candidate (`041569d` plus local changes) | 12/12 | 497.616 ms |
-
-The candidate was faster in 8 of 12 pairs. The median paired difference (candidate minus alpha.11) was −11.605 ms; individual differences ranged from −52.648 to +113.381 ms. This small, mixed pilot does not establish a release-wide speedup.
-
-### Historical comparisons
-
-The [original upstream benchmarks](docs/reference.md#measured) retain their original commits, fixtures, tool versions and failed checks. They are not measurements of this candidate or alpha.11.
+Mobipilot is a renamed fork of [gesposito/mobile-agent](https://github.com/gesposito/mobile-agent). The original design and code are the original author's work; thank you for building it and releasing it under the MIT License. This fork renames it, to avoid a clash with the original, adds a CI build that publishes ready-made binaries, so that a machine installs them instead of compiling Rust, and the changes below. The fork maintains its own rollout and selectively ports applicable upstream updates; its release flow is `.github/workflows/release.yml`.
 
 ## Install (prebuilt, no Rust needed)
 
@@ -69,14 +23,14 @@ brew install mobipilot        # mobipilot, mobipilot-daemon, mobipilot-mcp on PA
 mobipilot devices
 ```
 
-Or from the release, with [`gh`](https://cli.github.com) signed in (binaries are attached to each [release](https://github.com/BuiHung1612/mobipilot/releases)):
+Or from the release, from a clone of this repository and with [`gh`](https://cli.github.com) signed in (binaries are attached to each [release](https://github.com/BuiHung1612/mobipilot/releases)):
 
 ```sh
 scripts/install.sh            # newest release into ~/.local/bin (BIN_DIR to change)
 scripts/install.sh <tag>      # a specific release, a tag from the releases page
 ```
 
-The script checks the SHA-256 sum and installs the same three binaries; the CLI starts the daemon it finds beside itself. Make sure `~/.local/bin` is on `PATH`.
+The script checks the SHA-256 sum and installs the same three binaries; the CLI starts the daemon it finds beside itself. Make sure `~/.local/bin` is on `PATH`. To check a download's build attestation, see [docs/reference.md](docs/reference.md#install).
 
 ### Add it to your agent
 
@@ -123,34 +77,80 @@ A free personal Apple ID has no profile for the runner until Xcode makes one, an
 
 **Xcode sees the iPhone but Finder and Mobipilot lose it after unplugging:** Xcode's CoreDevice connection can be available even when the device service used by Mobipilot (`usbmuxd`) does not list a network entry. Reconnect the cable, turn **Show this iPhone when on Wi-Fi** off and apply, then turn it back on and apply again. Unplug and confirm the iPhone stays visible in Finder before retrying Mobipilot. This recovered discovery on the tested device even though the option had already appeared enabled; no re-pair or Mobipilot code change was needed.
 
-**Smoke-tested on 2026-12-23:** the local release candidate passed on one iPhone SE (2nd generation), iOS 18.5, with Xcode 27.3 and MobipilotRunner 0.3.1, over both USB and Wi-Fi with the cable unplugged. On a signed offline test app, Mobipilot confirmed the app was in front, proved a failed batch guard stopped after exactly one tap, and distinguished a confirmed deep link from an accepted URL whose destination was not observed (`link_unconfirmed`). The Wi-Fi run had no runner restarts. Sleep/wake recovery, network changes, and other iPhone models or iOS versions were not verified in this run.
+**Smoke-tested on 2026-12-23, before alpha.12:** a local candidate build, older than alpha.12's execution refactor, passed on one iPhone SE (2nd generation), iOS 18.5, with Xcode 27.3 and MobipilotRunner 0.3.1, over both USB and Wi-Fi with the cable unplugged. On a signed offline test app, Mobipilot confirmed the app was in front, proved a failed batch guard stopped after exactly one tap, and distinguished a confirmed deep link from an accepted URL whose destination was not observed (`link_unconfirmed`). The Wi-Fi run had no runner restarts. Sleep/wake recovery, network changes, and other iPhone models or iOS versions were not verified in this run, and alpha.12 itself has not been revalidated on physical devices.
 
-## Cutting a release
-
-Releases are dispatched, never triggered by a tag, so a commit is built once: CI builds and tests every push to main, and the release workflow (`.github/workflows/release.yml`) refuses a commit CI has not passed on, builds the tarball, builds the tarball, attests it, verifies it on another runner, and only then creates the tag on that commit and uploads the tarball and its checksum. Try it first with `dry_run`, which publishes nothing and keeps the tarball as a workflow artifact (`dry_run` defaults to true; a release needs `-f dry_run=false`):
+## Use
 
 ```sh
-gh workflow run release.yml -f tag=<tag> -f dry_run=true     # build, attest and verify; publishes nothing
-gh workflow run release.yml -f tag=<tag> -f dry_run=false    # the same, then publish
+mobipilot devices                                  # pick a target, then pass its exact id
+mobipilot --device <id> snapshot -i                # the screen's controls, each with a ref such as @e3
+mobipilot --device <id> click @e3
+mobipilot --device <id> batch 'click #add --expect Cart' 'fill #qty 2'   # several steps, one call
 ```
 
-Check a downloaded release with `gh attestation verify mobipilot-aarch64-apple-darwin.tar.gz -R BuiHung1612/mobipilot --signer-workflow BuiHung1612/mobipilot/.github/workflows/release.yml` (see [docs/reference.md](docs/reference.md#install)). `scripts/release.sh` is only the local fallback and its releases carry no attestation.
+Batch the steps that do not depend on reading the screen between them; `--expect` stops the batch when the screen is not the one you planned for. `mobipilot help agent` prints the guide.
+
+## Benchmarks
+
+### Wireless Android: CLI call pattern (2026-12-23)
+
+Ten interleaved pairs on the same candidate build over wireless ADB. The app and daemon were warm. Wall time includes the CLI, UI response, and guard checks, but excludes cold startup and model time.
+
+| Call pattern | CLI invocations | Median flow wall time |
+|---|---:|---:|
+| Separate commands | 3 | 578.53 ms |
+| One batch | 1 | 522.47 ms |
+
+Batching cut CLI invocations from 3 to 1. Command time alone fell by only 56.06 ms (9.7%), because the device still performs every step. When an agent would otherwise issue each command in its own model turn, batching also avoids two model turns; this pilot did not measure that saving. This compares how the same build is driven, not two releases.
+
+### Candidate vs. 0.1.0-alpha.11 (2026-12-23)
+
+Twelve paired runs on the same Redmi K70 Pro over wireless ADB, alternating build order after warm-up. Both builds ran one CLI batch through a local search error and Retry, ending at `Found: Sample Rose`. No live backend or model was used.
+
+| Build | Verified | Median flow wall time |
+|---|---:|---:|
+| Homebrew 0.1.0-alpha.11 | 12/12 | 509.704 ms |
+| Candidate (`041569d` plus local changes) | 12/12 | 497.616 ms |
+
+The candidate was an uncommitted build made before the alpha.12 release, so these numbers cannot be reproduced from a commit and are not a measurement of alpha.12. It was faster in 8 of 12 pairs. The median paired difference (candidate minus alpha.11) was −11.605 ms; individual differences ranged from −52.648 to +113.381 ms. This small, mixed pilot does not establish a release-wide speedup.
+
+### Historical comparisons
+
+The [original upstream benchmarks](docs/reference.md#measured) retain their original commits, fixtures, tool versions and failed checks. They are not measurements of this candidate or alpha.11.
+
+## Changes from the original
+
+Each change is recorded in the git history and [CHANGELOG.md](CHANGELOG.md). For measured results, see [Benchmarks](#benchmarks).
+
+- **Fewer agent turns.** The MCP server has a `batch` tool that runs planned steps in order, stops at the first failure and returns the screen's delta in the same call. Action tools also take `expect`, `expectGone` and `snapshot` so an agent can verify an action and get the screen without another tool call.
+- **Bounded batch checkpoints and failure diagnostics.** An opt-in [MCP checkpoint](docs/reference.md#batch-checkpoints-mcp) can distinguish named outcomes and take one declared recovery tap without another model turn. CLI batches can save [local failure evidence](docs/reference.md#local-batch-failure-evidence), and failed element actions can offer an [inspect-only selector repair](docs/reference.md#selector-repair).
+- **Frame streams.** Android can use scrcpy and supported iPhones can use macOS camera capture. A frame change can signal motion before the accessibility tree updates, but it does not verify the result. See [frame measurements and limits](docs/reference.md#frames-on-or-off).
+- **Android fixes.** The screen's size is read from the default display, not scrcpy's capture display (wrong screenshot scale and scroll strokes before), and scrcpy's frames never extend a settle's quiet window.
+- **Acting more reliably.** Refs are re-verified before a click or fill; `ambiguous_match` names the click that picks each candidate; a stale ref says what removed it; `type --verify-each` retries a dropped key; `fill` focuses the requested field with the keyboard open; `fill` reads the field at once after the keys.
+- **More ways to select and tap.** `nth=` and `text=Name#2` pick the nth match; `role=` combines with text; `tap --pixels` and `tap --points` tell screenshot pixels from device points; deep-link URLs have their spaces encoded.
+- **Waits and settling.** `wait --stable` waits on the tree alone; `wait` takes several `--text` values at once; `wait` for an element or text lists the screen it found, with `--gone`; a settle ignores the caret, holds for new spinners and reports its re-reads; `click --expect-transient` sees a toast before it is gone.
+- **Snapshots and keyboards.** Snapshots warn of a modal covering the page and of a visible keyboard, and `snapshot --hints` names unnamed controls; `keyboard status` and `keyboard hide`; `alert accept|dismiss` needs an exact button label; `permission grant|reset` is scoped to one app.
+- **Sessions and tracing.** A device gets a session of its own by default, so refs, claims and cancel do not cross; a batch keeps an explicit session; `--trace` appends redacted JSONL request timings; errors carry a `Next:` step.
+- **Batch files and timing.** `batch --file` reads argv arrays or command strings; `--ms` and `sleep` work inside a batch; `type --delay` paces keys; `--record FILE` writes the actions that succeeded as a batch file with stable selectors and `${VAR}` placeholders for any text not shown to be plain (`--record-as`), and `batch --file` replays it (Reference).
+- **iPhone and Simulator.** `get page` reads Safari's page text on a Simulator through the Web Inspector; the camera path for iPhone frames allows screen-capture devices before the first AVFoundation use (it listed no phone without that).
+- **Install and agent docs.** A Homebrew tap (`brew install mobipilot`) updated by each release, and `AGENTS.md` for agents: new-machine install, parallel runs, when to batch, and when to turn frames on or off.
+- **Release candidate.** CLI and MCP action receipts distinguish dispatch, postcondition verification, and available screen evidence. `link --wait-for` (`waitFor` over MCP) checks the destination without resending the URL. On iOS, `keyboard hide` sends Escape instead of falling back to a tap or swipe, and reports if the keyboard stays visible. The [opt-in terminal trace](docs/reference.md#terminal-action-trace) records action outcomes and timings without screen text or input values.
 
 ## Build from source
 
 Only for `main` between releases, a change of your own, or Linux. Needs rustup (the toolchain is pinned in `rust-toolchain.toml`), and on macOS Xcode and `brew install jpeg-turbo`.
 
 ```sh
-SKIP_AGENT_BUILD=1 cargo build --release   # target/release/mobipilot{,-daemon,-mcp}
+cargo build --release   # target/release/mobipilot{,-daemon,-mcp}
 ```
 
-`SKIP_AGENT_BUILD=1` skips the Android agent, which needs a JDK, `kotlinc` and an Android SDK; leave it out to embed the agent. The full requirements are in [docs/reference.md](docs/reference.md#build).
+This embeds the Android agent, which needs a JDK, `kotlinc` and an Android SDK to build. For iOS only, `SKIP_AGENT_BUILD=1 cargo build --release` leaves the agent out; that daemon cannot drive Android unless `MOBIPILOT_JAR` names a prebuilt agent jar, so do not use it on Linux, where Android is the only platform. The full requirements are in [docs/reference.md](docs/reference.md#build).
 
 ## More
 
-- [docs/reference.md](docs/reference.md): the full upstream README (usage, agent guide, measurements, limitations).
+- [docs/reference.md](docs/reference.md): the full reference, grown from the upstream README (usage, agent guide, measurements, limitations).
 - [docs/overview.md](docs/overview.md): how the design compares with Maestro, agent-device and Appium.
-- [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
+- [docs/maintaining.md](docs/maintaining.md#releasing) (cutting a release), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## License
 
