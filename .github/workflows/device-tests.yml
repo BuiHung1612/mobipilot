@@ -14,11 +14,6 @@ name: Device tests
 # scheduled run has no inputs and runs everything.
 
 on:
-  schedule:
-    # Wednesdays at 03:23 UTC, off the start of the hour, when GitHub delays or
-    # drops scheduled runs (docs/research/ci-benchmarks.md), and three days
-    # from benchmarks.yml's Sunday run.
-    - cron: "23 3 * * 3"
   workflow_dispatch:
     inputs:
       tests:

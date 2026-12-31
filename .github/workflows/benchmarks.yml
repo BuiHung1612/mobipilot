@@ -11,10 +11,6 @@ name: Benchmarks
 # and never judged, since the two runs had different machines.
 
 on:
-  schedule:
-    # Sundays at 02:17 UTC, off the start of the hour, when GitHub delays or
-    # drops scheduled runs (docs/research/ci-benchmarks.md).
-    - cron: "17 2 * * 0"
   workflow_dispatch:
     inputs:
       suite:

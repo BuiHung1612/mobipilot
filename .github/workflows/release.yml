@@ -4,8 +4,8 @@ name: Release
 # attaches them to a GitHub release, so that a machine installs them with
 # scripts/install.sh instead of compiling Rust. Runs on a dispatch naming the
 # tag, and on nothing else: a tag push as a second trigger built the same
-# commit twice when a release was dispatched as well, and CI already builds
-# and tests every push to main. The run creates the tag on the commit it was
+# commit twice when a release was dispatched as well, and CI runs on
+# a dispatch before it (`gh workflow run ci.yml`). The run creates the tag on the commit it was
 # dispatched on, and refuses a commit CI has not passed on.
 #
 # The build job attests (build provenance) the tarball and its three binaries;

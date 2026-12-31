@@ -22,5 +22,5 @@ while IFS= read -r run; do
     exit 0
   fi
 done <<< "$runs"
-echo "No verified Linux/macOS product tests on $sha; run full CI on that commit before releasing." >&2
+echo "No verified Linux/macOS product tests on $sha; run full CI on that commit before releasing: gh workflow run ci.yml --ref main" >&2
 exit 1

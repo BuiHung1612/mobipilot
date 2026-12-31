@@ -21,11 +21,8 @@ name: CI
 # what builds them (scripts/ci-changes.sh ... artifacts). The publish scan,
 # actionlint, zizmor and cargo-deny run once, in Audit, not again in each job.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    # `labeled` so that adding the `macos` label starts the macOS job.
-    types: [opened, synchronize, reopened, labeled]
+  # By hand, before a release: `gh workflow run ci.yml`. release.yml refuses a
+  # commit without a successful run.
   workflow_dispatch:
 
 # No permission unless a job asks for one (Astral's practice; docs/research/open-sourcing.md).
