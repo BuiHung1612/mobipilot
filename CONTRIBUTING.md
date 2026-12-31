@@ -1,6 +1,6 @@
 # Contributing to mobipilot
 
-`docs/roadmap.md` holds the open work. The plans, research notes, spikes and measurement reports behind the finished work left the tree: comments and documents that cite `openspec/`, `docs/research/`, `docs/spikes/`, `reports/`, `crates/bench` (the benchmark harness) or `just micro` mean [the tree at 9690ee3](https://github.com/BuiHung1612/mobipilot/tree/9690ee3), where `git show 9690ee3:<path>` reads them. This file says how a change is made and checked; `README.md` says what the project does and `docs/overview.md` how it compares with the tools it measures against.
+`docs/roadmap.md` holds the open work. The plans, research notes, spikes and measurement reports behind the finished work left the tree: comments and documents that cite `openspec/`, `docs/research/`, `docs/spikes/`, `reports/`, `crates/bench` (the benchmark harness) or `just micro` mean [the tree at 9690ee3](https://github.com/BuiHung1612/mobipilot/tree/9690ee3), where `git show 9690ee3:<path>` reads them. This file says how a change is made and checked; `README.md` says what the project does and `docs/overview.md` how it works.
 
 By contributing, you agree that your contribution is licensed under the repository's MIT License (`LICENSE`). Conduct follows `CODE_OF_CONDUCT.md`; a vulnerability goes through `SECURITY.md`, never a public issue.
 

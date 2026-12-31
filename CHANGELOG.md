@@ -7,6 +7,7 @@ The changes to mobipilot, newest first, by release and, within a release, by Ope
 - **Keyboard over MCP**: the `press` and `get` tools say that `HideKeyboard` closes the on-screen keyboard and `what: keyboard` reads its state; both worked before but were not documented. The refusals for an element or a scroll under the keyboard name `press HideKeyboard`, instead of the return key on iOS, which can submit a form.
 - **Home on a physical iPhone**: `press Home` goes through the attached runner, since `dtuhidd` acknowledged presses that had no effect. Not yet verified on a phone.
 - **Benchmark harness removed**: `crates/bench`, `benchmarks.yml` and `reports/`. The Criterion benches stay and run with `cargo bench -p mobipilot-<crate> --features benchmarks`.
+- **Docs**: `docs/reference.md` and `docs/overview.md` lost the measurement history, and `AGENTS.md` moved its occasional topics to `docs/device-topics.md`.
 
 ## 0.1.0-alpha.12 — 2026-12-28
 

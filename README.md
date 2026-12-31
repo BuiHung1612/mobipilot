@@ -79,6 +79,8 @@ A free personal Apple ID has no profile for the runner until Xcode makes one, an
 
 **Smoke-tested on 2026-12-23, before alpha.12:** a local candidate build, older than alpha.12's execution refactor, passed on one iPhone SE (2nd generation), iOS 18.5, with Xcode 27.3 and MobipilotRunner 0.3.1, over both USB and Wi-Fi with the cable unplugged. On a signed offline test app, Mobipilot confirmed the app was in front, proved a failed batch guard stopped after exactly one tap, and distinguished a confirmed deep link from an accepted URL whose destination was not observed (`link_unconfirmed`). The Wi-Fi run had no runner restarts. Sleep/wake recovery, network changes, and other iPhone models or iOS versions were not verified in this run, and alpha.12 itself has not been revalidated on physical devices.
 
+**Checked on 2026-12-31, on alpha.12's product code:** the fixture tests passed on an Android emulator (API 37, Compose) and on an iOS 27.0 Simulator (SwiftUI), and Chrome loaded and listed a page on the same emulator. The Expo fixture's Simulator tests were not run, and the Chrome test still fails on CI's API 36 emulator, for a reason not yet known.
+
 ## Use
 
 ```sh
@@ -86,37 +88,21 @@ mobipilot devices                                  # pick a target, then pass it
 mobipilot --device <id> snapshot -i                # the screen's controls, each with a ref such as @e3
 mobipilot --device <id> click @e3
 mobipilot --device <id> batch 'click #add --expect Cart' 'fill #qty 2'   # several steps, one call
+mobipilot --device <id> link 'myapp://cart' --wait-for text=Cart   # open a deep link and check where it led
+mobipilot --device <id> logs --crashes             # after an action that changed nothing (not on a physical iPhone)
+mobipilot --device <id> ocr                        # only when the snapshot shows no usable controls (Mac host, slow)
+mobipilot doctor                                   # toolchains, adb, Simulators and signing, when a target is missing
 ```
 
 Batch the steps that do not depend on reading the screen between them; `--expect` stops the batch when the screen is not the one you planned for. `mobipilot help agent` prints the guide.
 
 ## Benchmarks
 
-### Wireless Android: CLI call pattern (2026-12-23)
+- **Batching:** three steps over wireless ADB took a median of 522 ms as one batch against 579 ms as separate commands (10 pairs, 2026-12-23). The larger saving is the model turns it avoids, which was not measured.
+- **alpha.12:** no measured speedup over alpha.11. A 12-pair pilot of a pre-release build was too small and mixed to show one.
+- **Against Maestro, agent-device and WebDriverAgent:** the original project's numbers are in the [reference](docs/reference.md#measured). They are not measurements of this version.
 
-Ten interleaved pairs on the same candidate build over wireless ADB. The app and daemon were warm. Wall time includes the CLI, UI response, and guard checks, but excludes cold startup and model time.
-
-| Call pattern | CLI invocations | Median flow wall time |
-|---|---:|---:|
-| Separate commands | 3 | 578.53 ms |
-| One batch | 1 | 522.47 ms |
-
-Batching cut CLI invocations from 3 to 1. Command time alone fell by only 56.06 ms (9.7%), because the device still performs every step. When an agent would otherwise issue each command in its own model turn, batching also avoids two model turns; this pilot did not measure that saving. This compares how the same build is driven, not two releases.
-
-### Candidate vs. 0.1.0-alpha.11 (2026-12-23)
-
-Twelve paired runs on the same Redmi K70 Pro over wireless ADB, alternating build order after warm-up. Both builds ran one CLI batch through a local search error and Retry, ending at `Found: Sample Rose`. No live backend or model was used.
-
-| Build | Verified | Median flow wall time |
-|---|---:|---:|
-| Homebrew 0.1.0-alpha.11 | 12/12 | 509.704 ms |
-| Candidate (`041569d` plus local changes) | 12/12 | 497.616 ms |
-
-The candidate was an uncommitted build made before the alpha.12 release, so these numbers cannot be reproduced from a commit and are not a measurement of alpha.12. It was faster in 8 of 12 pairs. The median paired difference (candidate minus alpha.11) was −11.605 ms; individual differences ranged from −52.648 to +113.381 ms. This small, mixed pilot does not establish a release-wide speedup.
-
-### Historical comparisons
-
-The [original upstream benchmarks](docs/reference.md#measured) retain their original commits, fixtures, tool versions and failed checks. They are not measurements of this candidate or alpha.11.
+[The pilots' full tables](https://github.com/BuiHung1612/mobipilot/blob/6e4e790/README.md#benchmarks) are in the history.
 
 ## Changes from the original
 
@@ -134,7 +120,7 @@ Each change is recorded in the git history and [CHANGELOG.md](CHANGELOG.md). For
 - **Batch files and timing.** `batch --file` reads argv arrays or command strings; `--ms` and `sleep` work inside a batch; `type --delay` paces keys; `--record FILE` writes the actions that succeeded as a batch file with stable selectors and `${VAR}` placeholders for any text not shown to be plain (`--record-as`), and `batch --file` replays it (Reference).
 - **iPhone and Simulator.** `get page` reads Safari's page text on a Simulator through the Web Inspector; the camera path for iPhone frames allows screen-capture devices before the first AVFoundation use (it listed no phone without that).
 - **Install and agent docs.** A Homebrew tap (`brew install mobipilot`) updated by each release, and `AGENTS.md` for agents: new-machine install, parallel runs, when to batch, and when to turn frames on or off.
-- **Release candidate.** CLI and MCP action receipts distinguish dispatch, postcondition verification, and available screen evidence. `link --wait-for` (`waitFor` over MCP) checks the destination without resending the URL. On iOS, `keyboard hide` sends Escape instead of falling back to a tap or swipe, and reports if the keyboard stays visible. The [opt-in terminal trace](docs/reference.md#terminal-action-trace) records action outcomes and timings without screen text or input values.
+- **Receipts and confirmed links (alpha.12).** CLI and MCP action receipts distinguish dispatch, postcondition verification, and available screen evidence. `link --wait-for` (`waitFor` over MCP) checks the destination without resending the URL. On iOS, `keyboard hide` sends Escape instead of falling back to a tap or swipe, and reports if the keyboard stays visible. The [opt-in terminal trace](docs/reference.md#terminal-action-trace) records action outcomes and timings without screen text or input values.
 
 ## Build from source
 
@@ -146,11 +132,24 @@ cargo build --release   # target/release/mobipilot{,-daemon,-mcp}
 
 This embeds the Android agent, which needs a JDK, `kotlinc` and an Android SDK to build. For iOS only, `SKIP_AGENT_BUILD=1 cargo build --release` leaves the agent out; that daemon cannot drive Android unless `MOBIPILOT_JAR` names a prebuilt agent jar, so do not use it on Linux, where Android is the only platform. The full requirements are in [docs/reference.md](docs/reference.md#build).
 
+## Release
+
+CI runs only when dispatched, never on a push, a pull request or a schedule. To release `main`:
+
+```sh
+gh workflow run ci.yml --ref main                  # wait until it passes
+gh workflow run release.yml --ref main -f tag=v0.1.0-alpha.N -f dry_run=false
+```
+
+The release refuses a commit without a successful CI run. Details: [docs/maintaining.md](docs/maintaining.md#releasing).
+
 ## More
 
 - [docs/reference.md](docs/reference.md): the full reference, grown from the upstream README (usage, agent guide, measurements, limitations).
-- [docs/overview.md](docs/overview.md): how the design compares with Maestro, agent-device and Appium.
-- [docs/maintaining.md](docs/maintaining.md#releasing) (cutting a release), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
+- [docs/overview.md](docs/overview.md): how it works and why.
+- [docs/device-topics.md](docs/device-topics.md): OCR, logs, sharing a host, wireless Android, batch files and tracing.
+- [docs/roadmap.md](docs/roadmap.md): the open work.
+- [docs/maintaining.md](docs/maintaining.md) (the repository's settings), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), [SECURITY.md](SECURITY.md).
 
 ## License
 
