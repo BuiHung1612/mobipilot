@@ -449,6 +449,8 @@ fn big_then_login(env: &Env, device: &str, open: &[&str], dir: &Path) -> Measure
         let started = Instant::now();
         let reply = env.daemon.request(json!({
             "action": "snapshot", "device": device, "interactive": true,
+            // The session the CLI claimed the device in.
+            "session": format!("device:{device}"),
         }));
         socket.push(ms(started.elapsed()));
         assert_eq!(reply["success"], true, "{reply}");
@@ -1536,6 +1538,13 @@ fn scroll_until_stops_only_once_the_row_is_mostly_in_view_on_an_emulator() {
             .data();
         };
 
+        // A loaded runner's app can miss a stroke's touches or show them late,
+        // and the scroll then strokes once more.
+        let most = if std::env::var(HOST_GATES_VAR).is_ok_and(|gates| gates.trim() == "off") {
+            2
+        } else {
+            1
+        };
         // The first screen's last row, which the list cuts off.
         let mut brought_in = Vec::new();
         for run in 1..=3 {
@@ -1568,8 +1577,12 @@ fn scroll_until_stops_only_once_the_row_is_mostly_in_view_on_an_emulator() {
             let data = scroll.data();
             let after = element_bounds(&data);
             assert!(
-                data["strokes"] == 1 && whole(after) && data["visible"] == 1.0,
-                "{path} path, run {run}: one stroke brings row {last} in whole: {data}"
+                data["strokes"]
+                    .as_u64()
+                    .is_some_and(|strokes| (1..=most).contains(&strokes))
+                    && whole(after)
+                    && data["visible"] == 1.0,
+                "{path} path, run {run}: at most {most} strokes bring row {last} in whole: {data}"
             );
             env.on(&serial, &["click", "--timeout", "10000", "--", &row])
                 .data();

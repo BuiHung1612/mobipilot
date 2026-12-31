@@ -327,6 +327,14 @@ jobs:
               echo "The tests did not run."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the pictures failed tests took
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: emulator-failures
+          path: target/tmp/*.png
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Shut the emulator down
         # The runner's step kills the emulator once its script ends, failed or not; this covers
         # a step cancelled at the job's timeout. `adb emu kill` talks to the emulator's console on
