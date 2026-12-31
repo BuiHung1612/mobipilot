@@ -191,7 +191,7 @@ WebDriverAgent's does.
 against fakes and a compile-only link of the bundle; whether the XCTest
 runner process receives its launch environment, whether it may bind the
 tunnel's address and whether a connection through the host's software tunnel
-reaches it were not run (`docs/research/ios-wifi-device-test.md` is the one
+reaches it were not run (`docs/ios-wifi-device-test.md` is the one
 session that settles them).
 
 A phone listed on the network only has no usbmuxd route to the loopback

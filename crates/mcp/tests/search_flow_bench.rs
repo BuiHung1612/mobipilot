@@ -218,7 +218,7 @@ fn median(mut samples: Vec<f64>) -> f64 {
 }
 
 #[test]
-#[ignore = "manual fake-only latency pilot; see docs/research/search-flow-benchmark.md"]
+#[ignore = "manual fake-only latency pilot; see docs/search-flow-benchmark.md"]
 fn compare_search_flow() {
     let pairs: usize = std::env::var("MOBIPILOT_SEARCH_BENCH_PAIRS")
         .unwrap_or_else(|_| "12".to_owned())

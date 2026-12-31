@@ -174,7 +174,7 @@ way. **Not verified on a phone**: that the runner process receives the
 variable, that it may bind the tunnel's address, that a connection through
 the host's software tunnel reaches it, that the installation proxy and AFC
 work over the Network provider, and the latency and stability of all of it
-(`docs/research/ios-wifi-device-test.md`). `MOBIPILOT_RUNNER_PEER_CHECK=off`
+(`docs/ios-wifi-device-test.md`). `MOBIPILOT_RUNNER_PEER_CHECK=off`
 on the daemon leaves the peer variable out, to rule the peer check out when
 a Wi-Fi attach times out at the runner's hello.
 
