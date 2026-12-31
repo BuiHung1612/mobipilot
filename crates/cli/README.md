@@ -382,11 +382,10 @@ reply, and so does `cancelled`, for a command its session's `cancel` ended.
 ## Timing spans
 
 `click` and `tap` watch what the tap sets off before they reply, and `wait
---settle` says which signal it waited out, so the benchmark harness can read
-the spans only the daemon observes ("the tool's own clock" in
-`crates/bench/README.md`) from each reply's `data`:
+--settle` says which signal it waited out, so a caller can read
+the spans only the daemon observes from each reply's `data`:
 
-| Harness primitive | Command | Field | Measured |
+| Primitive | Command | Field | Measured |
 |---|---|---|---|
 | `tap-dispatch` | `click`, `tap` | `dispatchMs` | from the tap's dispatch, once its ref or selector is resolved, until the target accepts the input |
 | `tap-to-frame-change` | `click`, `tap` | `frameChangeMs` | from the dispatch to the capture of the first frame whose hash differs from the frame before it |

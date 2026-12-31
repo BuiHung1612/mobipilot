@@ -62,7 +62,7 @@ fault-injection = []
 [dev-dependencies]
 mobipilot-simulator = { path = ".", default-features = false, features = ["fault-injection"] }
 
-# The microbenchmarks of the frame pipeline (benches/frames.rs), run by mobipilot-bench micro; criterion's own harness is off.
+# The microbenchmarks of the frame pipeline (benches/frames.rs), run by `cargo bench --features benchmarks`; criterion's own harness is off.
 [[bench]]
 name = "frames"
 harness = false

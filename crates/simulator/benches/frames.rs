@@ -1,5 +1,5 @@
 //! Microbenchmarks of the frame pipeline (design D14), run by
-//! `mobipilot-bench micro`: what the frame thread does with each read of
+//! `cargo bench --features benchmarks`: what the frame thread does with each read of
 //! an iPhone 17 Simulator's display at the default frame options, a
 //! 1206x2622 BGRA frame box-filtered down to 460x1000, its hashes and, on
 //! macOS, its JPEG at quality 80, each alone and in sequence: the sequence

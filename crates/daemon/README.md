@@ -78,9 +78,7 @@ socket benchmark is done, then another on a fake Simulator, brought to the
 Anim tab, for the animating one, which samples flat, each iteration lasting
 at least its pause, and takes 10 to 20 s. The library and the binary set
 `bench = false`, so their test harnesses never see criterion's flags. A run on a busy host is no
-measurement; numbers for a report come from a quiet one (design D15), which
-`just micro` waits for before it compares every suite with
-`reports/micro/baseline.json`.
+measurement; numbers for a report come from a quiet one (design D15).
 
 ## Running
 

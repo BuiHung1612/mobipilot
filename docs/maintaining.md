@@ -59,58 +59,10 @@ Paths start from the repository's **Settings** tab; "Rules" and "Actions" sit un
 
 ## Releasing
 
-A release is built by `.github/workflows/release.yml`, for macOS on Apple silicon only: dispatch it from `main` with the tag as input (`gh workflow run release.yml -f tag=v0.1.0-alpha.N -f dry_run=false`; `dry_run` defaults to true, which builds, attests and verifies and publishes nothing). It is not triggered by a tag push, so a commit is not built twice, and its first job fails unless `ci.yml` has passed on the commit. It creates the tag on that commit if it is missing, builds the tarball, attests it and its three binaries (build provenance, `id-token: write` and `attestations: write` on the build job alone), verifies them on another macOS runner (`scripts/verify-release.sh`: the sum, `gh attestation verify` with this workflow as signer and the dispatched commit as source, `--version` printing the tag and the commit), publishes a GitHub pre-release with the tarball and its checksum, verifies the published assets the same way, and only then updates the Homebrew tap's formula (the `TAP_DEPLOY_KEY` secret). A dry run stops after the first verification and leaves the tarball as a 90-day workflow artifact. The version the binaries report is the tag's; `Cargo.toml` keeps its own. Move `CHANGELOG.md`'s Unreleased entries under a heading for the version when you want the file to say so.
+First dispatch CI on the commit and wait for it to pass (`gh workflow run ci.yml --ref main`); nothing starts it by itself. A release is built by `.github/workflows/release.yml`, for macOS on Apple silicon only: dispatch it from `main` with the tag as input (`gh workflow run release.yml -f tag=v0.1.0-alpha.N -f dry_run=false`; `dry_run` defaults to true, which builds, attests and verifies and publishes nothing). It is not triggered by a tag push, so a commit is not built twice, and its first job fails unless `ci.yml` has passed on the commit. It creates the tag on that commit if it is missing, builds the tarball, attests it and its three binaries (build provenance, `id-token: write` and `attestations: write` on the build job alone), verifies them on another macOS runner (`scripts/verify-release.sh`: the sum, `gh attestation verify` with this workflow as signer and the dispatched commit as source, `--version` printing the tag and the commit), publishes a GitHub pre-release with the tarball and its checksum, verifies the published assets the same way, and only then updates the Homebrew tap's formula (the `TAP_DEPLOY_KEY` secret). A dry run stops after the first verification and leaves the tarball as a 90-day workflow artifact. The version the binaries report is the tag's; `Cargo.toml` keeps its own. Move `CHANGELOG.md`'s Unreleased entries under a heading for the version when you want the file to say so.
 
 CI is the primary path. The same release can be built from a maintainer's machine as a fallback, without an attestation: `scripts/release.sh TAG [--dry-run]`. On a Mac with Apple silicon it builds the binaries and publishes the release (and tries the tap with the machine's git credentials); on any other OS it builds the Android jar and attaches it to a draft release, which the Mac then takes (the Mac uses a local Kotlin build when it has one, else the release's jar). It keeps the workflow's gates: a clean tree (untracked files count), a pushed commit, `ci.yml` passed, and a version tag such as `v1.2.3` or `v1.2.3-alpha.1`. An existing release must be a draft whose target is HEAD; the script refuses to upload onto a published release or another commit's draft. The jar carries a `mobipilot-android.jar.provenance` sidecar (commit and sha256) that the Mac checks before building; it is the uploader's word, so it catches a stale or corrupt jar, not a malicious one. A prerelease tag does not update the tap. It does not go through the `release` environment, so if the `releases` tag ruleset above is still active, creating the tag from the script can be refused; dispatch the workflow then.
 
 Release builds, the workflow's and the script's, build `mobipilot-daemon` with its default features, which are `android`, `ios` and `simulator`, so every release has every platform. A build without them is for development only (`just platforms`, `crates/daemon/README.md`, Features), and neither the workflow nor the script passes `--no-default-features` or `--features`.
 
 This fork publishes nothing to crates.io or npm (future work, with the upstream's trusted publishing if wanted). Releases made by the workflow carry an attestation; releases made by `scripts/release.sh` do not.
-
-
-## Device-free C2 baseline
-
-Build the CLI, daemon and harness together, then run from the checkout:
-
-```sh
-cargo build -p mobipilot -p mobipilot-daemon -p mobipilot-bench --features mobipilot-daemon/fake-driver -j2
-target/debug/mobipilot-bench --output target/bench/c2.json
-target/debug/mobipilot-bench --compare crates/bench/baseline.json
-# Override the default 25 percent maximum increase:
-target/debug/mobipilot-bench --compare crates/bench/baseline.json --tolerance 30
-# Build and compare in one command:
-just bench-check
-```
-
-No subcommand runs the three scripted tasks on a private fake daemon, then all
-existing host Criterion suites. It prints JSON and writes
-`target/bench/check/report.json` unless `--output FILE` overrides the file.
-Each task includes pass/fail, steps run/failed and elapsed milliseconds; every
-microbenchmark includes median nanoseconds and allocation/byte counts where
-available. All compared numbers are lower-is-better. Missing baseline tasks or
-metrics fail, as does any previously passing task that now fails, regardless of
-tolerance. Task elapsed time is informational: process startup and settle waits
-dominate it. Task step counts and all microbenchmark metrics use the tolerance;
-zero has no allowance. Exit codes are 0 for pass, 1 for regression or task
-failure, 2 for invalid input or infrastructure failure.
-
-Criterion uses its existing defaults: 3 seconds warm-up, a 5-second measurement
-target and 100 samples per benchmark; it extends collection when those samples
-need longer. Run on a quiet host with the baseline OS and architecture; the command
-refuses a mismatch. Hardware and toolchain changes still require review: timings
-are host-dependent. To refresh the baseline, use `--output crates/bench/baseline.json`
-on the intended host, inspect the values, and run the comparison twice before
-committing it. Keep the CLI build profile the same (the recipe uses debug; the
-microbenchmarks always use Cargo bench/release). The existing scheduled/manual
-benchmark workflow is unchanged because it does not run on pull requests.
-
-The committed macos/aarch64 baseline records 3 passing tasks and 199 metrics
-(75 timing medians). Two consecutive comparisons passed at 25 percent; the
-largest spread was 5.22 percent between them, or 9.30 percent including the
-baseline (maximum divided by minimum, minus one, per metric).
-
-Real-emulator tasks and sqlite/adb checks remain out of scope. These checks prove
-the fake CLI/daemon/state path, not real app or device behavior. If the Android
-agent cannot be built locally, set `SKIP_AGENT_BUILD=1`; this is not a full
-Android build. An older SDK may need
-`MOBIPILOT_EMULATOR_PROTO=$PWD/crates/android/proto/emulator_controller.proto`.

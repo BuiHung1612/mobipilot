@@ -994,7 +994,8 @@ pub struct TypeText {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema), schemars(transform = crate::param::soft_wraps))]
 pub struct Press {
-    /// A key name such as `Enter`, `Back` or `Home`, a letter or digit,
+    /// A key name such as `Enter`, `Back` or `Home`, `HideKeyboard` to close
+    /// the on-screen keyboard without submitting, a letter or digit,
     /// modifiers joined with `+` as in `Control+a`, or a platform key code.
     #[serde(
         default,

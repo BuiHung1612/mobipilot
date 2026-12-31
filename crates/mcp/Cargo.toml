@@ -35,7 +35,7 @@ base64 = "0.23.1"
 rmcp = { version = "=3.12.1", features = ["client"] }
 tokio = { version = "1.53.1", features = ["rt", "process"] }
 
-# The microbenchmark of a tools/call snapshot through the server over a daemon on a fake target (benches/mcp.rs), run by mobipilot-bench micro; criterion's own harness is off.
+# The microbenchmark of a tools/call snapshot through the server over a daemon on a fake target (benches/mcp.rs), run by `cargo bench --features benchmarks`; criterion's own harness is off.
 [[bench]]
 name = "mcp"
 harness = false

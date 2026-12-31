@@ -24,7 +24,7 @@ minicbor = { version = "2.3.0", features = ["std", "derive"] }
 [features]
 benchmarks = ["dep:criterion"]
 
-# The microbenchmarks of the codec and the framing (benches/codec.rs), run by mobipilot-bench micro; criterion's own harness is off.
+# The microbenchmarks of the codec and the framing (benches/codec.rs), run by `cargo bench --features benchmarks`; criterion's own harness is off.
 [[bench]]
 name = "codec"
 harness = false

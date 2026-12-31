@@ -1,5 +1,5 @@
 //! Microbenchmarks of the replica, the listings, visibility, deltas, waits
-//! and settle (design D14), run by `mobipilot-bench micro`. Each drives a
+//! and settle (design D14), run by `cargo bench --features benchmarks`. Each drives a
 //! `Mirror` over the scripted `FakeTarget` through the crate's public API, on
 //! the fixtures the tests read: `grid` (the SwiftUI 500-cell screen, 510
 //! nodes), `list` (the Expo list, 51), `bluesky-typeahead-android` (46) and

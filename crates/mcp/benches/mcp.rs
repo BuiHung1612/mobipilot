@@ -1,5 +1,5 @@
 //! The microbenchmark of the server's call path (design D3 of `profiling`,
-//! spike S15's hot spot 4), run by `mobipilot-bench micro`: a
+//! spike S15's hot spot 4), run by `cargo bench --features benchmarks`: a
 //! `tools/call` of `snapshot`, interactive and the whole listing rather than
 //! a delta, in the session holding a fake emulator at the fixture's Big tab,
 //! its 500 cells and five tabs, through `mobipilot-mcp` over its standard

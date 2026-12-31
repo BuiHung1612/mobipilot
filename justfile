@@ -33,21 +33,21 @@ test-default-daemon:
 test-binaries: test-default-daemon
     cargo build --locked -p mobipilot -p mobipilot-daemon -p mobipilot-mcp --features mobipilot-daemon/fake-driver
 
-# Run every product/driver test, including doctests. Harness-only tests live in devtools-check.
+# Run every product/driver test, including doctests.
 test: test-binaries
-    MOBIPILOT_TESTS_PREBUILT=1 cargo test --locked --workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver
+    MOBIPILOT_TESTS_PREBUILT=1 cargo test --locked --workspace --features mobipilot-daemon/fake-driver
 
 # Same product tests under nextest; nextest has no doctests, so Cargo runs those
 test-fast: test-binaries
-    MOBIPILOT_TESTS_PREBUILT=1 cargo nextest run --locked --workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver --no-fail-fast
-    cargo test --locked --workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver --doc
+    MOBIPILOT_TESTS_PREBUILT=1 cargo nextest run --locked --workspace --features mobipilot-daemon/fake-driver --no-fail-fast
+    cargo test --locked --workspace --features mobipilot-daemon/fake-driver --doc
 
 # Lint production targets with normal features, and their test targets with the fake driver
 lint:
-    cargo clippy --locked --workspace --exclude mobipilot-bench --lib --bins -- -D warnings
-    cargo clippy --locked --workspace --exclude mobipilot-bench --tests --examples --features mobipilot-daemon/fake-driver -- -D warnings
+    cargo clippy --locked --workspace --lib --bins -- -D warnings
+    cargo clippy --locked --workspace --tests --examples --features mobipilot-daemon/fake-driver -- -D warnings
 
-# Validate the developer harness and Criterion targets without running any timed benchmarks
+# Lint the Criterion benches and keep Criterion out of normal tests, without timing anything
 devtools-check:
     scripts/check-devtools.sh
 
@@ -106,25 +106,5 @@ fixtures-test:
 fixtures-build:
     if [ -f fixtures/build.sh ]; then fixtures/build.sh; else echo "fixtures/build.sh not present, skipping"; fi
 
-# Run the benchmark harness in release mode, passing arguments through
-[positional-arguments]
-bench *args:
-    cargo run -p mobipilot-bench --release -- "$@"
-
-# Run the host microbenchmarks on a quiet host and compare them with reports/micro/baseline.json, passing arguments through
-[positional-arguments]
-micro *args:
-    cargo run -p mobipilot-bench --release -- micro "$@"
-
-# Compare the host microbenchmarks of the checkout with those of another ref, both built and run here in alternating rounds, passing further arguments through
-[positional-arguments]
-bench-ab base *args:
-    cargo run -p mobipilot-bench --release -- micro --ab "$@"
-
 # Run build, lint, fmt-check, check-public, lint-workflows, deny, test, scripts-test, agent-build, agent-ios-build, codec-test, fixtures-test and fixtures-build, stopping at the first failure
 validate: build lint fmt-check check-public lint-workflows deny test scripts-test agent-build agent-ios-build codec-test fixtures-test fixtures-build
-
-# Device-free C2 tasks and microbenchmarks against the committed host baseline
-bench-check:
-    cargo build -p mobipilot -p mobipilot-daemon -p mobipilot-bench --features mobipilot-daemon/fake-driver -j2
-    target/debug/mobipilot-bench --compare crates/bench/baseline.json

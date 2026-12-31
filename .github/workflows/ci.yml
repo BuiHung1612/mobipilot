@@ -1,8 +1,8 @@
 name: CI
 
-# Validation only: build, lint, test and validate on every push to main and
-# every pull request. The benchmarks live in benchmarks.yml, which runs on a
-# schedule or on demand and never per push or pull request.
+# Validation only: build, lint, test and validate, when dispatched before a
+# release. What follows on pushes and pull requests holds only if their
+# triggers come back.
 #
 # The ruleset `main` requires the checks Audit, Linux and macOS (Xcode 26) to
 # be present and green (this fork dropped the upstream Xcode 27 job). A pull request that changes

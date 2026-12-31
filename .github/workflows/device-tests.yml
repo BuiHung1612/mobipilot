@@ -5,7 +5,7 @@ name: Device tests
 # on a schedule or on demand and never on a push or a pull request (design D1
 # of the pass-4-fixes change): ci.yml runs the tests on the fakes, where the
 # device tests skip, and these runs are no merge gate. Each job provisions its
-# device as benchmarks.yml's harness job for it does, with both fixtures of its
+# device, with both fixtures of its
 # platform, sets the variable that gates the device tests, runs
 # `cargo test --workspace --no-fail-fast`, writes the tests' counts per crate
 # to its summary and tears the device down whatever happened. A dispatch can
@@ -54,7 +54,7 @@ env:
 jobs:
   simulator:
     name: iOS Simulator (SwiftUI and Expo)
-    # As benchmarks.yml's harness-simulator: the Simulator driver types keys and text
+    # The Simulator driver types keys and text
     # through dtuhidd, which needs Xcode 27's CoreSimulator (crates/simulator/README.md,
     # Compatibility); Xcode 27 ships only on the xcode-27 preview image
     # (actions/runner-images#14404), with the iOS 27.0 runtime. The image's default
@@ -95,7 +95,7 @@ jobs:
             elif [ -n "$CRATE" ]; then
               echo "TEST_SCOPE=-p $CRATE"
             else
-              echo "TEST_SCOPE=--workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver"
+              echo "TEST_SCOPE=--workspace --features mobipilot-daemon/fake-driver"
             fi
             echo "TEST_FILTER=$TESTS"
           } >> "$GITHUB_ENV"
@@ -111,8 +111,8 @@ jobs:
         with:
           bun-version: "1.4.3"
       - name: Install Socket Firewall
-        # The Expo fixture's build installs its packages through it. As benchmarks.yml's
-        # harness-simulator does: the release asset directly, at a pinned release with its
+        # The Expo fixture's build installs its packages through it:
+        # the release asset directly, at a pinned release with its
         # SHA-256, since the npm launcher's GitHub API lookups are rate limited on shared runners.
         env:
           SFW_VERSION: "1.15.4"
@@ -135,7 +135,7 @@ jobs:
             echo "MOBIPILOT_EXPO_APP=$expo"
           } >> "$GITHUB_ENV"
       - name: Boot a Simulator, install the fixtures and open the Expo fixture
-        # As benchmarks.yml's harness-simulator boots its Simulator, with the Expo fixture installed
+        # The Expo fixture is installed
         # beside the SwiftUI one and launched on its Login tab, where the Simulator driver's tests
         # start (crates/simulator/README.md, Tests). Its UDID is the variable that gates the
         # Simulator tests. MOBIPILOT_SIM_FRESH_UDID stays unset: each test binary that needs a
@@ -217,12 +217,11 @@ jobs:
             elif [ -n "$CRATE" ]; then
               echo "TEST_SCOPE=-p $CRATE"
             else
-              echo "TEST_SCOPE=--workspace --exclude mobipilot-bench --features mobipilot-daemon/fake-driver"
+              echo "TEST_SCOPE=--workspace --features mobipilot-daemon/fake-driver"
             fi
             echo "TEST_FILTER=$TESTS"
           } >> "$GITHUB_ENV"
       - name: Let the runner's user open /dev/kvm for the emulator's acceleration
-        # As benchmarks.yml's harness-emulator does.
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -230,7 +229,7 @@ jobs:
       - name: Install the Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update
       - name: Install JDK 21 and Kotlin 2.4.20 for the Android agent and the fixtures
-        # As in ci.yml and benchmarks.yml. TODO: Socket Firewall does not wrap mise.
+        # As in ci.yml. TODO: Socket Firewall does not wrap mise.
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           version: 2026.9.7
@@ -239,7 +238,7 @@ jobs:
             java = "temurin-21"
             kotlin = { version = "2.4.20", asset_pattern = "kotlin-compiler-*.zip", bin_path = "kotlinc/bin" }
       - name: Install the Android SDK packages
-        # benchmarks.yml's harness-emulator's: the agent takes d8 and R8 from build-tools 37.0.0,
+        # The agent takes d8 and R8 from build-tools 37.0.0,
         # 36.0.0 is the Compose fixture's. The Expo fixture's beside them: build-tools 35.0.0 and the
         # NDK and CMake React Native compiles its C++ with (fixtures/expo/README.md, Build
         # (Android)). The emulator package before the build, so that the controller client is
@@ -255,8 +254,7 @@ jobs:
         with:
           bun-version: "1.4.3"
       - name: Install Socket Firewall
-        # The Expo fixture's build installs its packages through it; as benchmarks.yml's
-        # harness-emulator installs it.
+        # The Expo fixture's build installs its packages through it.
         env:
           SFW_VERSION: "1.15.4"
           SFW_SHA256: cf9f55b8343e1ef6e6dcccdb09b99c70c0430a22ed7d0079286eccddeaf72670
@@ -288,7 +286,7 @@ jobs:
           # shellcheck disable=SC2086
           cargo test $TEST_SCOPE --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/test-binaries.json"
       - name: Run the workspace's tests on an API 36 emulator, the Android tests among them
-        # As benchmarks.yml's harness-emulator boots its emulator, on a Pixel 8 and with the Expo
+        # On a Pixel 8, with the Expo
         # fixture installed beside the Compose one.
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:

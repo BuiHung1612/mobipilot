@@ -20,7 +20,7 @@ Ideas taken from a survey of similar projects (agent-device, mobile-mcp, Maestro
 ## C. Larger features (need a product decision)
 
 - [x] C1 (partial) `--record FILE` writes succeeded actions as a replayable `batch --file` script with stable selectors and `${VAR}` secret placeholders (`--record-as`). Not done: Maestro YAML export, `wait` steps. Masked-field detection is by field name only; `open --env` and `link` URLs are recorded as given. (agent-device, Maestro, Mobilewright)
-- [x] C2 (partial) Design in docs/research/eval-harness.md; `mobipilot-bench` runs the 3 fake-driver tasks and host microbenchmarks, writes JSON and compares crates/bench/baseline.json (25% default tolerance); `just bench-check` gates locally. Remaining, out of scope for this baseline: tasks against a real emulator and sqlite/adb checks (the fixture apps keep state in memory only). (AndroidWorld, Android-Lab)
+- [ ] C2 Tasks against a real emulator with sqlite/adb checks. The fake-driver tasks and the benchmark harness were removed as unused; `git show 9690ee3:crates/bench/README.md` describes them. (AndroidWorld, Android-Lab)
 - [x] C3 `capabilities` (CLI, MCP) with six capabilities per target, `unknown` where there is no evidence; `doctor` checks scrcpy. Not done: Camera permission in `doctor`. (agent-device)
 
 ## D. Many agents on one host
@@ -38,14 +38,11 @@ Ideas taken from a survey of similar projects (agent-device, mobile-mcp, Maestro
 ## F. Open tasks of the former OpenSpec changes
 
 - [ ] F1 The alpha: the maintainer's approval, the published pre-release, `gh release verify` and `gh attestation verify` from a download, the clean-account install and the fixture's login flow; record the result. (alpha-release 2.3)
-- [ ] F2 The runners' noise: run the micro suite five times on an Ubuntu runner and five on a macOS runner, and an A/B of `main` against `main` in three rounds; record each benchmark's coefficient of variation and the false-regression rate at thresholds of 5, 10 and 15% per runner kind in `crates/bench/README.md`, and set the default threshold from it. Go: a threshold under 15% at which `main` against `main` shows no regression; otherwise the micro job reports without failing. (ci-benchmarks 2.1)
-- [ ] F3 After F2, the first dispatched micro A/B on both runner kinds with the threshold set; record the table and the minutes used. (ci-benchmarks 4.1)
-- [ ] F4 Compare the first scheduled run of both suites with the dispatched run's artifact; record the ratios and the minutes. (ci-benchmarks 4.2)
 - [ ] F5 Run both frame streams on a physical Android phone and iPhone. (device-frame-streams 5)
 - [ ] F6 A nicer error when Vision itself fails: today the user sees `ocr failed: ... CRImageReaderError error 1` or `e5rtError`, which `AGENTS.md` explains. (ocr-command 6)
 - [ ] F7 A daemon-side cutoff, so a command is skipped when its client gave up during a slow first attach: needs new worker state; `MOBIPILOT_DEFAULT_TIMEOUT` covers it meanwhile. (ocr-command 7)
 - [ ] F8 Verify `ocr` on Android and on a non-macOS host: no Android device was used, and `ocr_unavailable` is compiled only off macOS and never ran. (ocr-command 8)
-- [ ] F9 A runtime fallback of `press home` to the runner when `dtuhidd`'s home has no effect: `MOBIPILOT_IOS_INPUT=runner` is the workaround. (ocr-command 9)
+- [ ] F9 Verify on a physical iPhone that `press Home`, which now goes through the runner, always leaves the app. (ocr-command 9)
 
 ## Avoid
 

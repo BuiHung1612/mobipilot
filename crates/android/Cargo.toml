@@ -39,7 +39,7 @@ benchmarks = ["dep:criterion"]
 miniz_oxide = "0.9.1"
 tokio = { version = "1.53.1", features = ["macros", "net"] }
 
-# The microbenchmarks of the emulator frame hash (benches/frames.rs), run by mobipilot-bench micro; criterion's own harness is off.
+# The microbenchmarks of the emulator frame hash (benches/frames.rs), run by `cargo bench --features benchmarks`; criterion's own harness is off.
 [[bench]]
 name = "frames"
 harness = false

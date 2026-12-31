@@ -1,5 +1,5 @@
 //! Microbenchmarks of the daemon's JSON wire and of a snapshot through its
-//! socket (design D14), run by `mobipilot-bench micro`: a warm
+//! socket (design D14), run by `cargo bench --features benchmarks`: a warm
 //! interactive snapshot of the fake fixture's Big tab, its 500 cells and five
 //! tabs, through the socket of a daemon on a fake target, one request per
 //! iteration, the host's whole path less the CLI process; an interactive
