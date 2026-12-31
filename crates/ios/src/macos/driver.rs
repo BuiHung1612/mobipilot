@@ -544,6 +544,32 @@ impl Gesture {
     }
 }
 
+/// Why the runner synthesizes `gesture`, or `None` where `dtuhidd` takes it;
+/// `Err` where the session allows `dtuhidd` alone and `hid`, whether the
+/// device's iOS takes its reports, refuses.
+///
+/// Home goes through an attached runner even where `dtuhidd` works: on an
+/// iPhone SE with iOS 18.5 `dtuhidd` acknowledged three presses and one did
+/// nothing. The screen changes as soon either way, 1,046 ms after the
+/// runner's press against 1,086 ms (S10).
+fn synthesis_reason(
+    choice: InputChoice,
+    hid: std::result::Result<(), String>,
+    gesture: &Gesture,
+    runner: bool,
+) -> std::result::Result<Option<String>, String> {
+    match (choice, hid) {
+        (InputChoice::Only(InputPath::Runner), _) => Ok(Some(
+            "the session asks for the runner's synthesis".to_owned(),
+        )),
+        (InputChoice::Only(InputPath::Hid), hid) => hid.map(|()| None),
+        (InputChoice::Auto, Err(reason)) => Ok(Some(reason)),
+        (InputChoice::Auto, Ok(())) => Ok((runner
+            && matches!(gesture, Gesture::Button(Button::Home)))
+        .then(|| "dtuhidd's home button does not always take effect".to_owned())),
+    }
+}
+
 /// Delivers `gesture` through the runner's synthesis, acknowledged as the
 /// runner answers each call.
 async fn synthesize(
@@ -1188,19 +1214,16 @@ impl<H: Host> Core<H> {
                 .as_ref()
                 .map_or(InputChoice::Auto, |session| session.options.input);
             // Why the runner synthesizes the gesture, when it does.
-            let synthesized = match (choice, compat::hid_input(state.ios_version())) {
-                (InputChoice::Only(InputPath::Runner), _) => {
-                    Some("the session asks for the runner's synthesis".to_owned())
-                }
-                (InputChoice::Only(InputPath::Hid), Err(reason)) => {
-                    return Err(Error::InputUnavailable {
-                        target: target.to_owned(),
-                        reason,
-                    });
-                }
-                (InputChoice::Auto, Err(reason)) => Some(reason),
-                (_, Ok(())) => None,
-            };
+            let synthesized = synthesis_reason(
+                choice,
+                compat::hid_input(state.ios_version()),
+                &gesture,
+                session.is_some(),
+            )
+            .map_err(|reason| Error::InputUnavailable {
+                target: target.to_owned(),
+                reason,
+            })?;
             if let Some(reason) = synthesized {
                 drop(state);
                 let Some(session) = session else {
@@ -1638,6 +1661,24 @@ pub(crate) mod tests {
             .with_limits(SHORT, SHORT_MOUNTS)
             .with_session_limits(SHORT_SESSION)
             .without_camera()
+    }
+
+    #[test]
+    fn home_goes_through_an_attached_runner_and_other_input_through_dtuhidd() {
+        let home = Gesture::Button(Button::Home);
+        let lock = Gesture::Button(Button::Lock);
+        let reason = |choice, gesture, runner| synthesis_reason(choice, Ok(()), gesture, runner);
+        assert!(reason(InputChoice::Auto, &home, true).unwrap().is_some());
+        assert_eq!(reason(InputChoice::Auto, &home, false), Ok(None));
+        assert_eq!(reason(InputChoice::Auto, &lock, true), Ok(None));
+        let only = InputChoice::Only(InputPath::Hid);
+        assert_eq!(reason(only, &home, true), Ok(None));
+        let refused = || Err("no reports".to_owned());
+        assert!(synthesis_reason(only, refused(), &home, true).is_err());
+        assert_eq!(
+            synthesis_reason(InputChoice::Auto, refused(), &lock, true),
+            Ok(Some("no reports".to_owned()))
+        );
     }
 
     #[test]

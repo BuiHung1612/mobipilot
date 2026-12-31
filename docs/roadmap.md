@@ -45,7 +45,7 @@ Ideas taken from a survey of similar projects (agent-device, mobile-mcp, Maestro
 - [ ] F6 A nicer error when Vision itself fails: today the user sees `ocr failed: ... CRImageReaderError error 1` or `e5rtError`, which `AGENTS.md` explains. (ocr-command 6)
 - [ ] F7 A daemon-side cutoff, so a command is skipped when its client gave up during a slow first attach: needs new worker state; `MOBIPILOT_DEFAULT_TIMEOUT` covers it meanwhile. (ocr-command 7)
 - [ ] F8 Verify `ocr` on Android and on a non-macOS host: no Android device was used, and `ocr_unavailable` is compiled only off macOS and never ran. (ocr-command 8)
-- [ ] F9 A runtime fallback of `press home` to the runner when `dtuhidd`'s home has no effect: `MOBIPILOT_IOS_INPUT=runner` is the workaround. (ocr-command 9)
+- [ ] F9 Verify on a physical iPhone that `press Home`, which now goes through the runner, always leaves the app. (ocr-command 9)
 
 ## Avoid
 

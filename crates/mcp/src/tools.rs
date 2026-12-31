@@ -258,7 +258,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "get",
         action: "get",
-        description: "Read an element's text, value or bounds (`what`: `text`, `value` or `box`), in view or not; `what: page` reads the text of the page Safari shows on a Simulator (no `target`).",
+        description: "Read an element's text, value or bounds (`what`: `text`, `value` or `box`), in view or not; `what: page` reads the text of the page Safari shows on a Simulator and `what: keyboard` says whether the on-screen keyboard is up (no `target`).",
         effect: Effect::Reads,
         parameters: schema::<wire::Get>,
         reply: Some(reply_schema::<wire::reply::Get>),
@@ -321,7 +321,7 @@ pub const TOOLS: [Tool; 26] = [
     Tool {
         name: "press",
         action: "press",
-        description: "Press a key: `Enter`, `Back`, `Home`, a letter or digit, or modifiers joined with `+` as in `Control+a`.",
+        description: "Press a key: `Enter`, `Back`, `Home`, a letter or digit, or modifiers joined with `+` as in `Control+a`. `HideKeyboard` closes the on-screen keyboard without sending Return, which could submit a form, and does nothing when it is closed.",
         effect: Effect::Acts,
         parameters: schema::<wire::Press>,
         reply: Some(reply_schema::<wire::reply::Press>),

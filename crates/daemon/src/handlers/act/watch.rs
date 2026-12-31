@@ -552,10 +552,6 @@ pub(super) fn offscreen(
     };
     let scrolls = target.mirror.scroll_viewport(centre, true).is_some()
         || target.mirror.scroll_viewport(centre, false).is_some();
-    let close = match target.info.platform {
-        Platform::Android => "press Back to close the keyboard",
-        Platform::Ios => "close the keyboard, as the field's return key does in most apps",
-    };
     let sliver = seen.fraction > 0.0;
     let covers = if sliver {
         "the keyboard covers all but a sliver of it"
@@ -570,9 +566,9 @@ pub(super) fn offscreen(
     let (why, advice) = match (keyboard, scrolls) {
         (true, true) => (
             covers.to_owned(),
-            format!("{close}, or scroll --until {given} brings it above the keyboard"),
+            format!("{CLOSE_KEYBOARD}, or scroll --until {given} brings it above the keyboard"),
         ),
-        (true, false) => (covers.to_owned(), close.to_owned()),
+        (true, false) => (covers.to_owned(), CLOSE_KEYBOARD.to_owned()),
         (false, true) => (
             format!("{lies} in what shows of its list"),
             format!("scroll --until {given} brings it into view"),

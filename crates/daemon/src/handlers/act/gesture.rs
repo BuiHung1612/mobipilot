@@ -1,5 +1,10 @@
 use super::*;
 
+/// How a refusal says to close a keyboard in the way. The CLI and the MCP
+/// server both take the key, and it never sends Return, which can submit.
+pub(super) const CLOSE_KEYBOARD: &str =
+    "press HideKeyboard to close the keyboard without submitting";
+
 pub(in crate::handlers) fn press(
     target: &mut Attached,
     _call: &Call,
@@ -191,14 +196,10 @@ pub(super) fn stroke_area(
                 scrolled.name
             )
         };
-        let close = match platform {
-            Platform::Android => "press Back to close the keyboard",
-            Platform::Ios => "close the keyboard, as the field's return key does in most apps",
-        };
         return Err(Failure::new(
             COVERED_BY_KEYBOARD,
             format!(
-                "{covered}, and a stroke that came down on the keyboard would type rather than scroll; {close}, then scroll again"
+                "{covered}, and a stroke that came down on the keyboard would type rather than scroll; {CLOSE_KEYBOARD}, then scroll again"
             ),
         )
         .with_data(json!({"strokes": strokes})));

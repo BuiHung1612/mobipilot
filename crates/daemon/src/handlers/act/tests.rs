@@ -911,7 +911,7 @@ fn a_scroll_inside_an_element_the_keyboard_covers_fails_naming_the_keyboard() {
             "a refusal before any stroke says nothing was dispatched: {failure:?}"
         );
         assert!(
-            failure.message.contains("#tab-list") && failure.message.contains("press Back"),
+            failure.message.contains("#tab-list") && failure.message.contains("press HideKeyboard"),
             "the message names what the keyboard covers and how to close it: {}",
             failure.message
         );
@@ -1109,8 +1109,8 @@ fn a_click_on_a_button_the_keyboard_still_covers_fails_naming_it_and_taps_nothin
     assert!(
         failure.message.contains("#placeholder-help")
             && failure.message.contains("\"Placeholder help\"")
-            && failure.message.contains("keyboard"),
-        "the message names the button and what covers it: {}",
+            && failure.message.contains("press HideKeyboard"),
+        "the message names the button and how to uncover it: {}",
         failure.message
     );
     assert_eq!(

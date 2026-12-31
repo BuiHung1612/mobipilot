@@ -2,6 +2,11 @@
 
 The changes to mobipilot, newest first, by release and, within a release, by OpenSpec change: each change's proposal, design, spec deltas and task records are in `openspec/changes/`, and once it is done in `openspec/changes/archive/`, under a directory dated by its archive. Versions are numbered by Semantic Versioning, and a version's section is the notes of its release on GitHub, which `.github/workflows/release.yml` publishes; the changes since the last release are under Unreleased. The crates are on crates.io from `0.1.0-alpha.1`, published by hand after that release, from a later commit, with the packages' new names.
 
+## Unreleased
+
+- **Keyboard over MCP**: the `press` and `get` tools say that `HideKeyboard` closes the on-screen keyboard and `what: keyboard` reads its state; both worked before but were not documented. The refusals for an element or a scroll under the keyboard name `press HideKeyboard`, instead of the return key on iOS, which can submit a form.
+- **Home on a physical iPhone**: `press Home` goes through the attached runner, since `dtuhidd` acknowledged presses that had no effect. Not yet verified on a phone.
+
 ## 0.1.0-alpha.12 — 2026-12-28
 
 Architecture and reliability update. Locally verified with the host-side test suite and private fake-device fixtures; the new refactor has not yet been revalidated on physical devices. No release-wide latency or RAM improvement is claimed.

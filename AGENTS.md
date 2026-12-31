@@ -44,7 +44,7 @@ The daemon remains shared to avoid multiplying connections and memory. Device se
 - `--level accurate` is the default: `fast` found 66 of 113 lines on the dense screen and none at all from a 1000 px image, so use it only for large text. `--region X,Y,W,H` (device points) reads part of the screen and costs less.
 - Each line is `"text" box x,y,w,h center cx,cy` in DEVICE POINTS, not screenshot pixels, whatever size the image had: `tap --points CX,CY` takes the center as printed. Boxes are the text's, not elements': the tap target may be another element beside the text, such as an icon above its label (on an iPhone home screen the center of a label did not launch the app, which showed `hit generic`, while the icon above it did). Prefer a `snapshot` ref, or `open` by bundle id, where there is one; otherwise tap, verify the result as for any coordinate tap, and re-run `ocr` after the screen changes.
 - The first `ocr` after boot or heavy load can take a minute (Vision compiles its model: 71 s once on an iPhone SE run), longer than the CLI's 30 s default; set `MOBIPILOT_DEFAULT_TIMEOUT` (ms). `ocr failed ... e5rtError` or `CRImageReaderError` means the Mac is overloaded or short of memory; wait and retry.
-- `press home` through `dtuhidd` is flaky on some iPhones (worked 2 of 3 times on an iPhone SE, iOS 18.5) and replies Done on dispatch alone; verify with a snapshot, or start the daemon with `MOBIPILOT_IOS_INPUT=runner`.
+- `press Home` on an iPhone goes through the runner, since `dtuhidd` acknowledged presses that did nothing (1 of 3 on an iPhone SE, iOS 18.5). The new route has not been tried on a phone yet, so verify with a snapshot.
 
 ## Logs, clipboard, location and visual checks
 
