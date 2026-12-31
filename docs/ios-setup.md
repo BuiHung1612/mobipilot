@@ -15,7 +15,7 @@ On the phone:
 - Developer Mode on: Settings > Privacy & Security > Developer Mode, then the restart and the passcode.
 - The Mac trusted: unlock the phone, connect the cable, tap Trust and enter the passcode.
 - Unlocked, with Auto-Lock at Never for long runs.
-- Optional, for Wi-Fi: in Finder select the phone and tick "Show this iPhone when on Wi-Fi" once over the cable. `docs/research/ios-wifi-device-test.md` is the checklist for the Wi-Fi session; Wi-Fi attach is built against fakes and not yet verified on a phone.
+- Optional, for Wi-Fi: in Finder select the phone and tick "Show this iPhone when on Wi-Fi" once over the cable. `docs/ios-wifi-device-test.md` is the checklist for the Wi-Fi session; Wi-Fi attach is built against fakes and not yet verified on a phone.
 
 ## One-time setup
 

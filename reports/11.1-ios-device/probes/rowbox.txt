@@ -1,6 +1,0 @@
-row-10 {'height': 52.0, 'width': 375.0, 'x': 0.0, 'y': 488.0} 
-row-11 {'height': 52.0, 'width': 375.0, 'x': 0.0, 'y': 540.0} 
-row-12 element_not_found no element matches id row-12 after 10002 ms; the screen shows revision 11, 1 win
-row-13 {'height': 52.0, 'width': 375.0, 'x': 0.0, 'y': 644.0} 
-tab-list {'height': 54.0, 'width': 74.0, 'x': 88.0, 'y': 588.0} 
-screenshot: JPEG image data, JFIF standard 1.01, aspect ratio, density 1

@@ -19,8 +19,6 @@
 use std::fs;
 use std::path::Path;
 
-use serde_json::Value;
-
 const WORKFLOWS: [&str; 3] = [
     ".github/workflows/ci.yml",
     ".github/workflows/benchmarks.yml",
@@ -228,22 +226,6 @@ fn tools_come_from_lockfiles_or_from_releases_pinned_with_their_sha_256() {
             }
         }
     }
-    let ci = read(".github/workflows/ci.yml");
-    assert!(
-        ci.contains("npm ci --prefix .github/tools"),
-        "ci.yml installs OpenSpec from .github/tools"
-    );
-    let lock: Value = serde_json::from_str(&read(".github/tools/package-lock.json")).unwrap();
-    let openspec = &lock["packages"]["node_modules/@fission-ai/openspec"];
-    assert_eq!(openspec["version"], "1.13.1", "{openspec}");
-    assert!(
-        openspec["integrity"]
-            .as_str()
-            .is_some_and(|i| i.starts_with("sha512-")),
-        "{openspec}"
-    );
-    let manifest: Value = serde_json::from_str(&read(".github/tools/package.json")).unwrap();
-    assert_eq!(manifest["dependencies"]["@fission-ai/openspec"], "1.13.1");
 }
 
 #[test]

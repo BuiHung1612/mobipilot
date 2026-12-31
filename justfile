@@ -121,12 +121,8 @@ micro *args:
 bench-ab base *args:
     cargo run -p mobipilot-bench --release -- micro --ab "$@"
 
-# Validate every active OpenSpec change and the main specs in strict mode
-openspec-validate:
-    openspec validate --all --strict
-
-# Run build, lint, fmt-check, check-public, lint-workflows, deny, test, scripts-test, agent-build, agent-ios-build, codec-test, fixtures-test, fixtures-build and openspec-validate, stopping at the first failure
-validate: build lint fmt-check check-public lint-workflows deny test scripts-test agent-build agent-ios-build codec-test fixtures-test fixtures-build openspec-validate
+# Run build, lint, fmt-check, check-public, lint-workflows, deny, test, scripts-test, agent-build, agent-ios-build, codec-test, fixtures-test and fixtures-build, stopping at the first failure
+validate: build lint fmt-check check-public lint-workflows deny test scripts-test agent-build agent-ios-build codec-test fixtures-test fixtures-build
 
 # Device-free C2 tasks and microbenchmarks against the committed host baseline
 bench-check:

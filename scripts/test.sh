@@ -50,7 +50,7 @@
 #      binary that crashed before its result line; a run without a failure
 #      lists neither.
 #  10. CI's change classifier answers code=false for a diff of documentation
-#      alone, Markdown anywhere, docs/, openspec/, the root's LICENSE and the
+#      alone, Markdown anywhere, docs/, the root's LICENSE and the
 #      issue templates, a path with a space among them, and code=true once
 #      the diff touches anything else: a source file, a report's data, a
 #      workflow, a script, the justfile, a code file deleted or moved into
@@ -598,7 +598,7 @@ change_commit() {
     commit -q --allow-empty -m "$1"
 }
 documentation=(README.md docs/guide.md "docs/a guide.md" crates/core/README.md reports/run/report.md
-  openspec/changes/placeholder/tasks.md LICENSE .github/ISSUE_TEMPLATE/bug.yml
+  LICENSE .github/ISSUE_TEMPLATE/bug.yml
   .github/PULL_REQUEST_TEMPLATE.md CHANGELOG.md .github/CODEOWNERS .github/dependabot.yml)
 code=(crates/core/src/lib.rs reports/run/report.json .github/workflows/ci.yml scripts/check.sh justfile
   docs-tool/LICENSE.rs agent-android/build.sh fixtures/build.sh)

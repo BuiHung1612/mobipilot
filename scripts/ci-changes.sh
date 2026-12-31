@@ -5,7 +5,7 @@
 # commit against its first parent, the base branch's tip, and the Linux and
 # macOS jobs skip a change of documentation alone.
 #
-# The documentation set: Markdown files anywhere (*.md), docs/, openspec/,
+# The documentation set: Markdown files anywhere (*.md), docs/,
 # the root's LICENSE files, .github/ISSUE_TEMPLATE/, CODEOWNERS and
 # dependabot.yml (the Audit job reads the last). No build, test or
 # script reads them, which is what lets them skip the build and the tests; a
@@ -59,7 +59,7 @@ fi
 documentation() {
   case $1 in
     fixtures/CONTRACT.md) return 1 ;; # input to the developer harness
-    *.md | docs/* | openspec/* | .github/ISSUE_TEMPLATE/* | .github/CODEOWNERS | .github/dependabot.yml) return 0 ;;
+    *.md | docs/* | .github/ISSUE_TEMPLATE/* | .github/CODEOWNERS | .github/dependabot.yml) return 0 ;;
     */*) return 1 ;;
     LICENSE*) return 0 ;;
   esac

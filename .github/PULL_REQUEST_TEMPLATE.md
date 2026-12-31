@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- The OpenSpec change (openspec/changes/<name>/) and its task, or the issue a fix closes. -->
+<!-- What this changes and why, and the issue a fix closes. -->
 
 ## Checks
 

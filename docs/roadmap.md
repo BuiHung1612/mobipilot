@@ -35,6 +35,18 @@ Ideas taken from a survey of similar projects (agent-device, mobile-mcp, Maestro
 - [x] E2 (partial) `logs`, `clipboard`, `location`. Clipboard is iOS Simulator only; GPS on an Android emulator is untested; no physical iPhone support. (mobile-mcp)
 - [ ] E3 `skills get` so an agent loads instructions matching the installed version.
 
+## F. Open tasks of the former OpenSpec changes
+
+- [ ] F1 The alpha: the maintainer's approval, the published pre-release, `gh release verify` and `gh attestation verify` from a download, the clean-account install and the fixture's login flow; record the result. (alpha-release 2.3)
+- [ ] F2 The runners' noise: run the micro suite five times on an Ubuntu runner and five on a macOS runner, and an A/B of `main` against `main` in three rounds; record each benchmark's coefficient of variation and the false-regression rate at thresholds of 5, 10 and 15% per runner kind in `crates/bench/README.md`, and set the default threshold from it. Go: a threshold under 15% at which `main` against `main` shows no regression; otherwise the micro job reports without failing. (ci-benchmarks 2.1)
+- [ ] F3 After F2, the first dispatched micro A/B on both runner kinds with the threshold set; record the table and the minutes used. (ci-benchmarks 4.1)
+- [ ] F4 Compare the first scheduled run of both suites with the dispatched run's artifact; record the ratios and the minutes. (ci-benchmarks 4.2)
+- [ ] F5 Run both frame streams on a physical Android phone and iPhone. (device-frame-streams 5)
+- [ ] F6 A nicer error when Vision itself fails: today the user sees `ocr failed: ... CRImageReaderError error 1` or `e5rtError`, which `AGENTS.md` explains. (ocr-command 6)
+- [ ] F7 A daemon-side cutoff, so a command is skipped when its client gave up during a slow first attach: needs new worker state; `MOBIPILOT_DEFAULT_TIMEOUT` covers it meanwhile. (ocr-command 7)
+- [ ] F8 Verify `ocr` on Android and on a non-macOS host: no Android device was used, and `ocr_unavailable` is compiled only off macOS and never ran. (ocr-command 8)
+- [ ] F9 A runtime fallback of `press home` to the runner when `dtuhidd`'s home has no effect: `MOBIPILOT_IOS_INPUT=runner` is the workaround. (ocr-command 9)
+
 ## Avoid
 
 - Telemetry on by default.
