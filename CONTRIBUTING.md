@@ -32,7 +32,7 @@ harness, run `just devtools-check` too. It lints the Criterion targets and runs 
 harness's own tests, without timing anything. Criterion is absent from normal builds and
 product tests; direct `cargo bench` invocations for these six suites require `--features benchmarks`. CI runs this lane for relevant diffs
 and both release platforms always run it; actual timing stays in `benchmarks.yml`
-(schedule or manual dispatch). Release verification requires a successful push or
+(manual dispatch). Release verification requires a successful
 manual CI on the exact SHA with Audit and both Linux/macOS product-test steps
 actually run. Dispatch full CI for a docs-only commit before releasing it.
 
@@ -46,4 +46,4 @@ gitleaks, actionlint, zizmor and cargo-deny run when they are installed (`brew i
 
 ## Pull requests
 
-Fill in the template: the change or the issue, the test seen red, the checks run and the numbers' host. CI's audit, Linux and macOS jobs must pass, a pull request that changes documentation alone skipping Linux and macOS, whose checks then pass as skipped; workflows from forks run once the maintainer has read them. The maintainer reviews every pull request and merges it; `docs/maintaining.md` lists the repository's settings.
+Fill in the template: the change or the issue, the test seen red, the checks run and the numbers' host. CI does not run on pull requests or pushes: the maintainer dispatches it before a release (`gh workflow run ci.yml`), so run the checks above locally. The maintainer reviews every pull request and merges it; `docs/maintaining.md` lists the repository's settings.
