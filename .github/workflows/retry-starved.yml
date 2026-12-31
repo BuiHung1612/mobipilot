@@ -1,0 +1,61 @@
+name: Retry starved jobs
+
+# GitHub cancels a job no hosted runner picked up within 15 minutes, which happens to about half of
+# the macOS jobs. This reruns those jobs, and only those: a job that ran and failed is left alone,
+# and so is one a newer push or a person cancelled. The rerun's own completion starts this again,
+# so the 15 minutes in the queue space the tries out.
+
+on:
+  # Runs from the default branch with a write token, also after a fork's pull request: it must check
+  # out and run nothing of the run it looks at, only read its jobs by id.
+  workflow_run: # zizmor: ignore[dangerous-triggers] nothing of the run is checked out or executed
+    workflows: [CI, Device tests, Benchmarks]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Rerun the jobs no runner picked up
+    # The first attempt and five reruns.
+    if: >-
+      github.event.workflow_run.run_attempt <= 5
+      && github.event.workflow_run.conclusion != 'success'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # rerun the jobs
+      checks: read # the annotation that says why a job was cancelled
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Rerun them
+        run: |
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure" or .conclusion == "timed_out")
+              | "\(.id) \(.conclusion) \(.steps | length)"')
+          starved=()
+          others=0
+          while read -r id conclusion steps; do
+            [ -n "$id" ] || continue
+            if [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] &&
+              grep -q 'not acquired by Runner' <<< "$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')"; then
+              starved+=("$id")
+            else
+              others=$((others + 1))
+            fi
+          done <<< "$jobs"
+          echo "attempt $ATTEMPT: ${#starved[@]} jobs got no runner, $others failed or were cancelled otherwise"
+          if [ "${#starved[@]}" = 0 ]; then
+            exit 0
+          elif [ "$others" = 0 ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+          else
+            # Rerunning all would repeat a real failure. A run takes one rerun at a time; the next
+            # starved job gets its turn when this one completes.
+            gh api -X POST "repos/$REPO/actions/jobs/${starved[0]}/rerun"
+          fi

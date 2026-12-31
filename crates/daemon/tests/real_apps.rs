@@ -1753,6 +1753,19 @@ fn android_chrome_the_first_run_loads_a_page_and_counts_the_dialogs_it_met() {
         "{serial}: uptime at the start {uptime}; first run answered {answered:?}; {dialogs} \
          not-responding dialogs"
     );
+    if !page.ok() {
+        // Whether Chrome died, drew the page or drew nothing; device-tests.yml
+        // uploads the picture.
+        let picture = concat!(env!("CARGO_TARGET_TMPDIR"), "/chrome-first-run.png");
+        for args in [
+            &["screenshot", picture][..],
+            &["snapshot"],
+            &["logs", "--crashes", "--lines", "40"],
+            &["logs", "--app", CHROME, "--lines", "80"],
+        ] {
+            report!("{}: {}", args.join(" "), env.run(args).reply);
+        }
+    }
     assert!(
         page.ok(),
         "the page's text never reached the listing after {dialogs} not-responding dialogs, so \
