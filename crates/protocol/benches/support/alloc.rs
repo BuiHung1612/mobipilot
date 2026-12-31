@@ -3,7 +3,7 @@
 //! allocation costs two relaxed atomic adds, which the timed iterations pay
 //! too, so a bench counts over one extra call of its routine outside the
 //! timed region and prints the count on a line of its own, which
-//! `mobipilot-bench micro` reads from the bench's output. The mirror's
+//! `cargo bench --features benchmarks` reads from the bench's output. The mirror's
 //! and the daemon's benches include this file by path.
 
 // Not every bench that includes this file uses all of it.

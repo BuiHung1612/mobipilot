@@ -18,7 +18,7 @@ use simulator::{
 use common::{ExpoOnLogin, expo};
 
 /// The benchmark harness's text entry (`TEXT_ENTRY` in
-/// `crates/bench/src/primitive.rs`): 36 keys, none with Shift.
+/// `git show 9690ee3:crates/bench/src/primitive.rs`): 36 keys, none with Shift.
 const ENTRY: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 
 /// The fixtures' username field (`fixtures/CONTRACT.md`).

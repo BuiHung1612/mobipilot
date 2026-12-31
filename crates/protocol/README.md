@@ -31,8 +31,7 @@ benches/         codec.rs: microbenchmarks of the codec and the framing; support
 D14 of the `microbenchmarks` change with criterion's default settings, about
 10 s each, and prints each one's allocations per iteration as
 `allocations <id> <allocations> <bytes>`. A number that goes into a report
-comes from a run on a quiet host (design D15): `just micro` waits for one and
-compares every suite with `reports/micro/baseline.json`.
+comes from a run on a quiet host (design D15).
 
 ## Frames
 

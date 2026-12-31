@@ -1,27 +1,10 @@
-//! These repo contracts belong to core CI, independent of building the benchmark harness.
-//! Task 3.2 of `ci-benchmarks`: the benchmarks run in CI only on a schedule
-//! or a manual dispatch, never on a push or a pull request (design D1), with
-//! the dispatch's inputs, one job per suite and runner kind, the harness
-//! jobs only when the suite asks for them and bounded by 90 minutes, and the
-//! reports kept as artifacts for 90 days. Task 1.1 of `pass-4-fixes`: the
-//! device-backed tests run the same way, on the runners of the benchmarks'
-//! harness jobs (design D1), and a dispatch can narrow a run to one job, one
-//! package and a test filter (task 3.4). Task 3.6 of `ci-benchmarks`: a
-//! change to documentation alone skips CI's Linux and macOS jobs, whose
-//! checks keep reporting, and the device tests' emulator teardown passes
-//! once the runner's step has stopped the emulator. Task 1.2 of
-//! `alpha-release`: the release workflow, dispatched with a version and in
-//! dry-run mode by default, builds the binaries per target, attests and keeps
-//! them, and verifies each download, with no cache (design D2); task 2.1: a
-//! run that is not a dry run then publishes them in the `release`
-//! environment's gate, its publish job alone writing; task 3.4: the npm
-//! packages are packed from the attested tarballs and published with npm's
-//! trusted publishing from the `release` environment; task 3.3: the crates
-//! too, with crates.io's, every crate of the workspace after its
-//! dependencies. The workflow files are read with an
-//! outline of YAML's block mappings, enough for their keys: indentation opens
-//! a key's children, a list item holds a value, and a block scalar's lines,
-//! more indented than its key, are skipped; a job's steps are read as text.
+//! The repo contracts of the workflows, read as text: CI and the device tests
+//! run only when dispatched; the device tests provision a fresh Simulator and
+//! emulator, set the variables that gate the tests, tear the devices down
+//! whatever happened, and a dispatch narrows a run to one job, one package and
+//! a test filter; and CI's classifier skips the Linux and macOS jobs for a
+//! change to documentation alone while their checks keep reporting. The rules
+//! on permissions and pinning are in `hardening.rs`.
 
 use std::fs;
 use std::path::Path;
@@ -132,108 +115,20 @@ fn outline(path: &str) -> Node {
     root
 }
 
+/// CI and the device tests run by hand alone, before a release, whose gate
+/// (`scripts/require-release-ci.sh`) wants a successful CI run.
 #[test]
-fn the_benchmarks_workflow_runs_on_a_schedule_or_a_dispatch_and_never_on_a_push_or_a_pull_request()
-{
-    let workflow = outline(".github/workflows/benchmarks.yml");
-    assert_eq!(workflow.get("on").keys(), ["schedule", "workflow_dispatch"]);
-    // Weekly, on Sundays, off the start of the hour.
-    let cron = &workflow.at("on/schedule").items;
-    assert_eq!(cron.len(), 1, "{cron:?}");
-    assert_eq!(cron[0], "cron: \"17 2 * * 0\"");
-
-    let inputs = workflow.at("on/workflow_dispatch/inputs");
-    assert_eq!(inputs.keys(), ["suite", "base", "head", "iterations"]);
-    let suite = inputs.get("suite");
-    assert_eq!(suite.get("type").text(), "choice");
-    assert_eq!(suite.get("options").items, ["micro", "harness", "both"]);
-    assert_eq!(suite.get("default").text(), "micro");
-    for optional in ["base", "head", "iterations"] {
-        assert_eq!(inputs.get(optional).get("required").text(), "false");
-    }
-
-    // One job resolves the refs; then one per suite and runner kind.
-    let jobs = workflow.get("jobs");
-    assert_eq!(
-        jobs.keys(),
-        [
-            "resolve",
-            "micro-linux",
-            "micro-macos",
-            "harness-simulator",
-            "harness-emulator"
-        ]
-    );
-    // Each runs unless the suite is the other one.
-    for (job, runner, unless) in [
-        ("micro-linux", "ubuntu-latest", "harness"),
-        ("micro-macos", "macos-latest", "harness"),
-        ("harness-simulator", "xcode-27", "micro"),
-        ("harness-emulator", "ubuntu-latest", "micro"),
+fn ci_and_the_device_tests_run_only_when_dispatched() {
+    for path in [
+        ".github/workflows/ci.yml",
+        ".github/workflows/device-tests.yml",
     ] {
-        let job = jobs.get(job);
-        assert_eq!(job.get("runs-on").text(), runner, "{}", job.key);
-        assert_eq!(job.get("needs").text(), "resolve", "{}", job.key);
         assert_eq!(
-            job.get("if").text(),
-            format!("needs.resolve.outputs.suite != '{unless}'"),
-            "{}",
-            job.key
+            outline(path).get("on").keys(),
+            ["workflow_dispatch"],
+            "{path}"
         );
-        // Each keeps its reports for 90 days under its own name.
-        let upload = job
-            .get("steps")
-            .items
-            .iter()
-            .filter(|item| item.starts_with("uses: actions/upload-artifact@"))
-            .count();
-        assert_eq!(upload, 1, "{}", job.key);
     }
-    for job in ["harness-simulator", "harness-emulator"] {
-        assert_eq!(jobs.get(job).get("timeout-minutes").text(), "90", "{job}");
-    }
-    let text = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/benchmarks.yml"),
-    )
-    .unwrap();
-    assert_eq!(text.matches("retention-days: 90").count(), 4);
-    for name in [
-        "micro-linux",
-        "micro-macos",
-        "harness-simulator",
-        "harness-emulator",
-    ] {
-        assert!(text.contains(&format!("name: {name}\n")), "{name}");
-    }
-    // The harness emulator boots on the measured AVD's device, whose display,
-    // 1080x2400 at 420 dpi, the gates were measured on; without a profile
-    // avdmanager makes a 320x640 display at 160 dpi.
-    assert!(
-        text.contains("profile: pixel_8\n"),
-        "the harness emulator's AVD profile"
-    );
-}
-
-#[test]
-fn the_validation_workflow_runs_no_benchmark_and_says_where_they_are() {
-    let ci = outline(".github/workflows/ci.yml");
-    assert_eq!(
-        ci.get("on").keys(),
-        ["push", "pull_request", "workflow_dispatch"]
-    );
-    let text = fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/ci.yml"),
-    )
-    .unwrap();
-    assert!(
-        text.contains("benchmarks.yml"),
-        "ci.yml names benchmarks.yml"
-    );
-    assert!(
-        !text.contains("mobipilot-bench"),
-        "ci.yml runs no benchmark"
-    );
-    assert!(!text.contains("just micro"), "ci.yml runs no benchmark");
 }
 
 /// The text of the workflow at `path`, relative to the repository root.
@@ -283,12 +178,8 @@ fn step_with<'a>(steps: &'a [String], wanted: &[&str]) -> &'a str {
 }
 
 #[test]
-fn the_device_tests_run_on_fresh_devices_on_a_schedule_or_a_dispatch_with_their_gates_set() {
+fn the_device_tests_run_on_fresh_devices_with_their_gates_set() {
     let workflow = outline(".github/workflows/device-tests.yml");
-    assert_eq!(workflow.get("on").keys(), ["schedule", "workflow_dispatch"]);
-    // Weekly, on Wednesdays, off the start of the hour and days from the
-    // benchmarks' Sunday run.
-    assert_eq!(workflow.at("on/schedule").items, ["cron: \"23 3 * * 3\""]);
     // A second run waits for the first.
     assert_eq!(
         workflow.at("concurrency/cancel-in-progress").text(),
@@ -298,24 +189,16 @@ fn the_device_tests_run_on_fresh_devices_on_a_schedule_or_a_dispatch_with_their_
     // for: both jobs record those measurements without judging them.
     assert_eq!(workflow.at("env/MOBIPILOT_HOST_GATES").text(), "off");
 
-    // One job per device, on the runner of the benchmarks' harness job that
-    // provisions the same device. The Simulator's tests boot devices of their
-    // own, one per test binary that needs a first boot, each taking minutes
-    // on the runner, so its job is bounded at 150 minutes, the emulator's at
-    // 90.
-    let benchmarks = outline(".github/workflows/benchmarks.yml");
+    // One job per device. The Simulator's tests boot devices of their own, one
+    // per test binary that needs a first boot, each taking minutes on the
+    // runner, so its job is bounded at 150 minutes, the emulator's at 90.
     let jobs = workflow.get("jobs");
     assert_eq!(jobs.keys(), ["simulator", "emulator"]);
-    for (job, harness, bound) in [
-        ("simulator", "harness-simulator", "150"),
-        ("emulator", "harness-emulator", "90"),
+    for (job, runner, bound) in [
+        ("simulator", "xcode-27", "150"),
+        ("emulator", "ubuntu-latest", "90"),
     ] {
-        let harness = benchmarks.at(&format!("jobs/{harness}"));
-        assert_eq!(
-            jobs.at(&format!("{job}/runs-on")).text(),
-            harness.get("runs-on").text(),
-            "{job}"
-        );
+        assert_eq!(jobs.at(&format!("{job}/runs-on")).text(), runner, "{job}");
         assert_eq!(
             jobs.at(&format!("{job}/timeout-minutes")).text(),
             bound,
@@ -324,7 +207,6 @@ fn the_device_tests_run_on_fresh_devices_on_a_schedule_or_a_dispatch_with_their_
     }
 
     let text = read(".github/workflows/device-tests.yml");
-    let benchmarks_text = read(".github/workflows/benchmarks.yml");
     for job in ["simulator", "emulator"] {
         let steps = steps(&text, job);
         // The tests the dispatch asks for, every test of the workspace on a
@@ -344,7 +226,7 @@ fn the_device_tests_run_on_fresh_devices_on_a_schedule_or_a_dispatch_with_their_
         );
     }
 
-    // The Simulator: created as the benchmarks' is, its UDID the gate, both
+    // The Simulator: created for the run, its UDID the gate, both
     // fixtures installed, and deleted whatever happened.
     let simulator = steps(&text, "simulator");
     let created = step_with(&simulator, &["xcrun simctl create"]);
@@ -369,16 +251,14 @@ fn the_device_tests_run_on_fresh_devices_on_a_schedule_or_a_dispatch_with_their_
         ],
     );
 
-    // The emulator: booted by the same pinned runner as the benchmarks', with
-    // its controller on, on a Pixel 8, its serial the gate, both fixtures
+    // The emulator: booted by the pinned runner with its controller
+    // on, on a Pixel 8, its serial the gate, both fixtures
     // installed, and shut down whatever happened.
     let emulator = steps(&text, "emulator");
-    let runner = benchmarks_text
-        .lines()
-        .find(|line| line.contains("uses: reactivecircus/android-emulator-runner@"))
-        .expect("benchmarks.yml boots its emulator through the runner")
-        .trim();
-    let booted = step_with(&emulator, &[runner]);
+    let booted = step_with(
+        &emulator,
+        &["uses: reactivecircus/android-emulator-runner@"],
+    );
     assert!(booted.contains("-grpc 8554 -grpc-use-token"), "{booted}");
     // The measured AVD's display, 1080x2400 at 420 dpi, which the Android
     // driver's tests assume.
@@ -577,23 +457,17 @@ fn a_change_to_documentation_alone_skips_the_heavy_ci_jobs_and_keeps_their_check
     );
 
     // Audit runs on every change, and with it the checks a change to the
-    // documentation needs: the publish scan and the OpenSpec validation, the
-    // commands of the justfile's recipes.
+    // documentation needs: the publish scan, the command of
+    // the justfile's recipe.
     let audit = jobs.get("audit");
     for key in ["needs", "if"] {
         assert!(!audit.keys().contains(&key), "audit has no {key}");
     }
     let audit_steps = steps(&text, "audit");
-    step_with(&audit_steps, &["npm ci --prefix .github/tools"]);
     step_with(&audit_steps, &["run: scripts/check-public.sh"]);
-    step_with(&audit_steps, &["run: openspec validate --all --strict"]);
     let justfile = read("justfile");
     assert!(
         justfile.contains("\ncheck-public:\n    scripts/check-public.sh\n"),
         "just check-public runs the script"
-    );
-    assert!(
-        justfile.contains("\nopenspec-validate:\n    openspec validate --all --strict\n"),
-        "just openspec-validate runs the validation"
     );
 }

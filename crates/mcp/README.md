@@ -50,7 +50,7 @@ tests/
   daemon.rs     the daemon's version checked on the first call and after one that finds no daemon
 benches/
   mcp.rs        a tools/call of snapshot through the server over its stdio, and the same request on
-                the daemon's socket, its floor (`just micro`)
+                the daemon's socket, its floor
 ```
 
 ## Running
@@ -240,7 +240,7 @@ object, which neither the text nor the structured content carries
 
 ## The call's cost
 
-`benches/mcp.rs` (`just micro --filter mcp/`, `crates/bench/README.md`)
+`benches/mcp.rs` (`cargo bench -p mobipilot-mcp --features benchmarks`)
 times a `tools/call` of `snapshot`, interactive and the whole listing,
 through the server over its standard input and output on a fake
 emulator's Big tab, from the request line written to the response line

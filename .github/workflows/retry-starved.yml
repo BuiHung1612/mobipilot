@@ -9,7 +9,7 @@ on:
   # Runs from the default branch with a write token, also after a fork's pull request: it must check
   # out and run nothing of the run it looks at, only read its jobs by id.
   workflow_run: # zizmor: ignore[dangerous-triggers] nothing of the run is checked out or executed
-    workflows: [CI, Device tests, Benchmarks]
+    workflows: [CI, Device tests]
     types: [completed]
 
 permissions: {}

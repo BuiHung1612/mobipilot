@@ -1,6 +1,6 @@
 # Contributing to mobipilot
 
-`docs/roadmap.md` holds the open work. The plans, research notes, spikes and measurement reports behind the finished work left the tree: comments and documents that cite `openspec/`, `docs/research/`, `docs/spikes/` or `reports/` (other than `reports/micro/`) mean [the tree at 9690ee3](https://github.com/BuiHung1612/mobipilot/tree/9690ee3), where `git show 9690ee3:<path>` reads them. This file says how a change is made and checked; `README.md` says what the project does and `docs/overview.md` how it compares with the tools it measures against.
+`docs/roadmap.md` holds the open work. The plans, research notes, spikes and measurement reports behind the finished work left the tree: comments and documents that cite `openspec/`, `docs/research/`, `docs/spikes/`, `reports/`, `crates/bench` (the benchmark harness) or `just micro` mean [the tree at 9690ee3](https://github.com/BuiHung1612/mobipilot/tree/9690ee3), where `git show 9690ee3:<path>` reads them. This file says how a change is made and checked; `README.md` says what the project does and `docs/overview.md` how it compares with the tools it measures against.
 
 By contributing, you agree that your contribution is licensed under the repository's MIT License (`LICENSE`). Conduct follows `CODE_OF_CONDUCT.md`; a vulnerability goes through `SECURITY.md`, never a public issue.
 
@@ -18,7 +18,7 @@ By contributing, you agree that your contribution is licensed under the reposito
 4. **Tests first.** A failing test, observed red, comes before the code that makes it pass, in a commit of its own (`test(scope): …`), then the change (`fix(scope): …` or `feat(scope): …`), then the task's record (`docs(change): record task …`).
 5. **Atomic commits** with conventional subjects, `feat`, `fix`, `test`, `docs`, `chore` or `ci` with the crate or area as the scope, and no trailers such as `Co-Authored-By`. Comments and documentation describe the code as it is, not the change that made it so.
 6. **Installs through Socket Firewall.** `npm i -g sfw`, then every install through it: `sfw cargo add`, `sfw cargo fetch`, `sfw cargo install`, `sfw npm install`. After merging Dependabot's update of `Cargo.lock`, run `sfw cargo fetch` before building, and `just notices` to write `THIRD-PARTY-NOTICES.md` again.
-7. **Numbers from a quiet host only.** A measurement starts at a 1-minute load under 4 with no build, emulator or Simulator above 5% of a core, which `just micro` checks before it runs and the harness records in each report's provenance; a report states its host by chip, cores, memory and macOS version.
+7. **Numbers from a quiet host only.** A measurement starts at a 1-minute load under 4 with no build, emulator or Simulator above 5% of a core; a report states its host by chip, cores, memory and macOS version.
 8. **Nothing personal or machine-local in a tracked file.** `just check-public` refuses home and scratch paths, device identifiers, Android serials, Apple team ids, emails and Mac model identifiers in a tracked file or its name; write placeholders instead (`IPHONE-SE-UDID`, `NEXUS5X-SERIAL`, `TEAMPLACE1`, `$HOME`, `$TMPDIR`, `<repo>`). A maintainer can keep values no pattern catches in a private terms file outside the repository, which the scan reads from `MOBIPILOT_PRIVATE_TERMS` (`scripts/public-patterns.sh`).
 
 ## Checks
@@ -27,12 +27,10 @@ By contributing, you agree that your contribution is licensed under the reposito
 `just test-fast` opt in to the fake driver for **tests only** and exercise the
 product and driver crates, including the CI/device workflow contracts. A local
 test run builds a test-enabled daemon in `target/debug`; run `just build` again
-before using that directory to check a normal daemon. For a change to the benchmark
-harness, run `just devtools-check` too. It lints the Criterion targets and runs the
-harness's own tests, without timing anything. Criterion is absent from normal builds and
+before using that directory to check a normal daemon. For a change to a Criterion
+bench, run `just devtools-check` too. It lints them without timing anything. Criterion is absent from normal builds and
 product tests; direct `cargo bench` invocations for these six suites require `--features benchmarks`. CI runs this lane for relevant diffs
-and both release platforms always run it; actual timing stays in `benchmarks.yml`
-(manual dispatch). Release verification requires a successful
+and both release platforms always run it. Release verification requires a successful
 manual CI on the exact SHA with Audit and both Linux/macOS product-test steps
 actually run. Dispatch full CI for a docs-only commit before releasing it.
 
@@ -42,7 +40,7 @@ actually run. Dispatch full CI for a docs-only commit before releasing it.
 SKIP_AGENT_BUILD=1 FIXTURES=none just validate   # no agent build, no codec cross-check, no fixture build
 ```
 
-gitleaks, actionlint, zizmor and cargo-deny run when they are installed (`brew install gitleaks actionlint zizmor`, `sfw cargo install cargo-deny --locked`), and CI runs the last three in its audit job, with the publish scan. The tests that need a device skip unless their environment names one: an emulator or an Android device through `MOBIPILOT_ANDROID_SERIAL`, a booted Simulator through `MOBIPILOT_SIM_UDID`, an iPhone through `MOBIPILOT_IOS_UDID` (`crates/daemon/README.md`, `crates/simulator/README.md`, `crates/ios/README.md`). `just micro` runs the host microbenchmarks against `reports/micro/baseline.json`, and `just bench` the device harness (`crates/bench/README.md`).
+gitleaks, actionlint, zizmor and cargo-deny run when they are installed (`brew install gitleaks actionlint zizmor`, `sfw cargo install cargo-deny --locked`), and CI runs the last three in its audit job, with the publish scan. The tests that need a device skip unless their environment names one: an emulator or an Android device through `MOBIPILOT_ANDROID_SERIAL`, a booted Simulator through `MOBIPILOT_SIM_UDID`, an iPhone through `MOBIPILOT_IOS_UDID` (`crates/daemon/README.md`, `crates/simulator/README.md`, `crates/ios/README.md`). `cargo bench -p mobipilot-<crate> --features benchmarks` runs a crate's microbenchmarks.
 
 ## Pull requests
 

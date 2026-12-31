@@ -27,7 +27,7 @@ A fix lands on `main` and goes out in the next pre-release; a published release 
 In scope, the code of this repository and how it uses its dependencies:
 
 - the daemon, its Unix socket and its socket directory (mode 0700), and the commands it accepts (`crates/daemon`);
-- the CLI (`crates/cli`) and the benchmark harness (`crates/bench`);
+- the CLI (`crates/cli`);
 - the Android agent, its abstract socket reached through adb and the token that guards it (`agent-android`, `crates/android`);
 - the iPhone runner and the port it serves over usbmuxd (`agent-ios`, `crates/ios`), and the Simulator reader (`crates/simulator/reader`);
 - the scripts and the workflows (`scripts/`, `.github/workflows/`);

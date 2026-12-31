@@ -1177,18 +1177,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mobipilot-bench"
-version = "0.1.0-alpha.1"
-dependencies = [
- "clap",
- "idevice",
- "mobipilot-wire",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "mobipilot-daemon"
 version = "0.1.0-alpha.1"
 dependencies = [

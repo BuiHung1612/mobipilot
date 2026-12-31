@@ -14,8 +14,7 @@ Host-side Android driver (design D11). So far it holds:
   of a synthetic 540x1200 frame (design D14 of the `microbenchmarks` change).
   `cargo bench -p mobipilot-android --features benchmarks -- --noplot` runs it, which needs no
   device. The library sets `bench = false`, so its test harness never sees
-  criterion's flags. `just micro` runs it with the other suites against
-  `reports/micro/baseline.json`.
+  criterion's flags.
 
 ## adb client
 

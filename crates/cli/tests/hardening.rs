@@ -19,9 +19,8 @@
 use std::fs;
 use std::path::Path;
 
-const WORKFLOWS: [&str; 3] = [
+const WORKFLOWS: [&str; 2] = [
     ".github/workflows/ci.yml",
-    ".github/workflows/benchmarks.yml",
     ".github/workflows/device-tests.yml",
 ];
 
@@ -135,9 +134,9 @@ fn every_workflow_starts_without_permissions_and_each_job_asks_for_the_least_it_
             }
             // A job that reads this repository's workflow runs and their
             // artifacts through the API needs the actions scope, and only it.
-            let uses_api = lines.iter().any(|line| {
-                line.contains("/actions/workflows/") || line.contains("previous-artifact.sh")
-            });
+            let uses_api = lines
+                .iter()
+                .any(|line| line.contains("/actions/workflows/"));
             assert_eq!(
                 granted.contains(&"actions: read"),
                 uses_api,
@@ -159,7 +158,7 @@ fn every_action_is_pinned_to_a_full_commit_sha_with_its_version_beside_it() {
             }
         }
     }
-    assert!(count >= 19, "{count} actions");
+    assert!(count >= 17, "{count} actions");
 }
 
 #[test]
@@ -297,11 +296,9 @@ fn dependabot_waits_a_week_and_ci_checks_the_dependencies_with_cargo_deny() {
 }
 
 /// Task 3.6 of `ci-benchmarks`: each checkout fetches the head commit alone,
-/// checkout's default depth of 1, unless its job reads history: the
-/// benchmarks' `resolve`, which resolves any branch, tag or commit, and
-/// their micro jobs, which check the base out from the same clone, fetch
-/// all of it, and CI's classifier fetches a pull request's merge commit with
-/// its two parents. The benchmarks' measuring jobs name their depth.
+/// checkout's default depth of 1, unless its job reads
+/// history: CI's classifier fetches a pull request's merge commit with its
+/// two parents.
 #[test]
 fn each_checkout_fetches_the_head_alone_unless_its_job_reads_history() {
     let depths = [
@@ -314,11 +311,6 @@ fn each_checkout_fetches_the_head_alone_unless_its_job_reads_history() {
         (".github/workflows/ci.yml", "audit", "1"),
         (".github/workflows/ci.yml", "linux", "1"),
         (".github/workflows/ci.yml", "macos-26", "1"),
-        (".github/workflows/benchmarks.yml", "resolve", "0"),
-        (".github/workflows/benchmarks.yml", "micro-linux", "0"),
-        (".github/workflows/benchmarks.yml", "micro-macos", "0"),
-        (".github/workflows/benchmarks.yml", "harness-simulator", "1"),
-        (".github/workflows/benchmarks.yml", "harness-emulator", "1"),
         (".github/workflows/device-tests.yml", "simulator", "1"),
         (".github/workflows/device-tests.yml", "emulator", "1"),
     ];
@@ -343,9 +335,6 @@ fn each_checkout_fetches_the_head_alone_unless_its_job_reads_history() {
                         panic!("{path}: {job} checks out with no depth listed here")
                     });
                 assert_eq!(named.unwrap_or("1"), *wanted, "{path}: {job}");
-                if path.ends_with("benchmarks.yml") {
-                    assert!(named.is_some(), "{path}: {job} names its depth");
-                }
                 seen.push((path, job.clone()));
             }
         }

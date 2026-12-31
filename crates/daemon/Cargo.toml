@@ -142,7 +142,7 @@ required-features = ["fake-driver"]
 mobipilot-mirror = { version = "0.1.0-alpha.1", path = "../mirror", features = ["test-support"] }
 jpeg-encoder = "0.7.1"
 
-# The microbenchmarks of the JSON wire and a snapshot through the socket of a daemon on a fake target (benches/daemon.rs), run by mobipilot-bench micro; criterion's own harness is off.
+# The microbenchmarks of the JSON wire and a snapshot through the socket of a daemon on a fake target (benches/daemon.rs), run by `cargo bench --features benchmarks`; criterion's own harness is off.
 [[bench]]
 name = "daemon"
 harness = false

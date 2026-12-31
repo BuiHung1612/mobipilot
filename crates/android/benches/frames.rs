@@ -1,5 +1,5 @@
 //! Microbenchmark of the emulator frame hash (design D14), run by
-//! `mobipilot-bench micro`: `FrameHasher::key`, which the session takes
+//! `cargo bench --features benchmarks`: `FrameHasher::key`, which the session takes
 //! of every frame the controller streams, of a frame at the session's
 //! working width. The frame is synthetic and built once, before any timing,
 //! and its key is verified outside the timed region.

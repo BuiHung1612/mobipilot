@@ -39,7 +39,7 @@
 # diff touches fixtures/ or agent-ios/, and apple=false otherwise, scripts/, the
 # justfile and the CI workflow included, since nothing there builds a fixture.
 #
-# With `devtools`, opt into validating the harness and Criterion sources when
+# With `devtools`, opt into validating the Criterion benches when
 # their inputs change. This is correctness testing, never benchmark measurement.
 #
 # Usage: scripts/ci-changes.sh <base> <head> [artifacts|apple|linux|macos|devtools]
@@ -96,13 +96,13 @@ if [ $# -eq 3 ]; then
     count=$((count + 1))
     if [ "$3" = devtools ]; then
       documentation "$path" && continue
-      # Harness sources, direct Cargo dependency (wire), microbenchmark targets and
-      # their build configuration, test fixtures, baselines, commands and CI plumbing.
+      # The benches, the crate they all read (wire), their build configuration,
+      # commands and CI plumbing.
       case $path in
-        crates/bench/* | crates/*/benches/* | crates/wire/* | crates/*/Cargo.toml | \
+        crates/*/benches/* | crates/wire/* | crates/*/Cargo.toml | \
         Cargo.toml | Cargo.lock | rust-toolchain.toml | .cargo/* | justfile | \
         scripts/bench-*.sh | scripts/check-devtools.sh | scripts/ci-changes.sh | \
-        .github/workflows/* | reports/micro/* | fixtures/CONTRACT.md | agent-ios/VERSION) touched=true ;;
+        .github/workflows/*) touched=true ;;
       esac
     elif [ "$3" = apple ]; then
       case $path in fixtures/* | agent-ios/*) touched=true ;; esac

@@ -45,8 +45,7 @@ benches/        microbenchmarks of pump, snapshot, visibility, scroll_viewport, 
                 printing beside criterion's timing the allocations and bytes of a call, which
                 three verified calls must agree on; run them with
                 `cargo bench -p mobipilot-mirror --features benchmarks -- --noplot [filter]` (the library sets bench = false, so
-                its built-in bench harness never sees criterion's options), or with every suite
-                against the committed baseline through `just micro` (reports/micro/README.md)
+                its built-in bench harness never sees criterion's options)
 tests/          one file per task: replica, refs, interactive, settle, waits, diff, resync, frames,
                 timestamps, editables, controls, visibility, cancel, and bench_inputs for the
                 fixtures the benchmarks read

@@ -1,5 +1,5 @@
 //! Microbenchmarks of the codec and the framing (design D14), run by
-//! `mobipilot-bench micro` with criterion's default sample settings.
+//! `cargo bench --features benchmarks` with criterion's default sample settings.
 //!
 //! The inputs are the golden `response_snapshot` (4 nodes) and the datasets
 //! of `support/generate.rs`: snapshots of 500 and 1,049 nodes, 10,000 events
